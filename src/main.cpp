@@ -16,6 +16,10 @@
 
 
 /* Changelog:
+ * - 2.2.0 web dashboard and calibration page, network status on the display
+        - home page with tilt, thresholds and settings; calibration page (housing first, then ship)
+        - start screen shows firmware version, WiFi and IP address
+        - updated ProjectUtils-esp32 to v2.5.0
  * - 2.1.1 bugfixes
         - commands without their argument no longer crash the device
         - commands work with CRLF line endings (PlatformIO monitor)
