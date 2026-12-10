@@ -27,6 +27,25 @@ void calibrate_device();
 ///        in ship coordinates.
 void calibrate_ship();
 
+/// steps of a guided calibration (web page); Console while one runs on the serial console
+enum class CalibrationStep : uint8_t { Idle, DevicePosition1, DevicePosition2, ShipPosition, Confirm, Console };
+
+// Guided calibration, used by the calibration page. Call from loop() only (page callbacks do).
+/// \brief current step
+CalibrationStep calibration_step();
+/// \brief whether the calibration in progress (or the last one) is the ship's
+bool calibration_is_ship();
+/// \brief result of the last calibration, empty while one is running
+const String& calibration_message();
+/// \brief starts the housing or ship calibration; the ship needs the housing calibrated first
+void calibration_start(bool ship);
+/// \brief measures the position for the current step; after the last one the new calibration is in effect
+void calibration_measure();
+/// \brief saves the calibration in effect after the last step to flash
+void calibration_save();
+/// \brief cancels a guided calibration, or discards its result and restores the previous calibration
+void calibration_cancel();
+
 /// \brief calculates tilt angle in x and y axis by rotating first to device then to ship frame
 /// \param sensor_data array with raw acceleration sensor data in m/s
 /// \param return_buffer array with tilt angles in X and Y

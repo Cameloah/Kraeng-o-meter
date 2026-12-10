@@ -193,10 +193,12 @@ void _draw_alarm() {
 }
 
 uint64_t time_last_print = 0;
+uint32_t print_hold_ms = ART_PRINT_HOLD_MSEC;
 
 void display_manager_print(const char c[]) {
     // first reset print hold timer
     time_last_print = millis();
+    print_hold_ms = ART_PRINT_HOLD_MSEC;
 
     char* input = strdup(c);                    // make copy of string to loose const pointer attribute
     String line[ART_PRINT_NUM_LINES];           // prepare one string buffer for each line
@@ -232,6 +234,36 @@ void display_manager_print(const char c[]) {
     display_manager_update();
 }
 
+void display_manager_show_status(const char* title, const String details[], uint8_t count, uint32_t hold_ms) {
+    if (count > ART_STATUS_MAX_DETAILS)
+        count = ART_STATUS_MAX_DETAILS;
+
+    const int16_t title_height = sprite_monitor.fontHeight(4);
+    const int16_t line_height = sprite_monitor.fontHeight(2);
+    const int16_t gap = 4;
+    int16_t y = (ART_PRINT_TEXTFIELD_HEIGHT - (title_height + gap + count * line_height)) / 2;
+
+    sprite_monitor.fillScreen(BLACK);
+    sprite_monitor.setTextColor(WHITE);
+    sprite_monitor.drawCentreString(title, ART_PRINT_TEXTFIELD_WIDTH / 2, y, 4);
+    y += title_height + gap;
+
+    sprite_monitor.setTextColor(TFT_SILVER);
+    for (uint8_t i = 0; i < count; i++) {
+        // long texts (e.g. a network name) fall back to the narrower 8 pixel font
+        uint8_t font = sprite_monitor.textWidth(details[i], 2) <= ART_PRINT_TEXTFIELD_WIDTH - 10 ? 2 : 1;
+        sprite_monitor.drawCentreString(details[i], ART_PRINT_TEXTFIELD_WIDTH / 2,
+                                        y + (line_height - sprite_monitor.fontHeight(font)) / 2, font);
+        y += line_height;
+    }
+    sprite_monitor.setTextColor(WHITE);
+    sprite_monitor.drawRoundRect(0, 0, ART_PRINT_TEXTFIELD_WIDTH, ART_PRINT_TEXTFIELD_HEIGHT, 5, WHITE);
+
+    time_last_print = millis();
+    print_hold_ms = hold_ms;
+    display_manager_update();
+}
+
 void display_manager_update() {
     // first set the sprite to black to reset all the pixels
     sprite_total.fillScreen(TFT_BLACK);
@@ -241,7 +273,7 @@ void display_manager_update() {
     _draw_alarm();
 
     // draw the monitor window and hold for predefined time
-    if (millis() < time_last_print + (ART_PRINT_HOLD_MSEC)) {
+    if (millis() < time_last_print + print_hold_ms) {
         sprite_monitor.pushToSprite(&sprite_total, _center(-ART_PRINT_TEXTFIELD_WIDTH / 2),
                                     _center(-ART_PRINT_TEXTFIELD_HEIGHT / 2));
     }

@@ -5,15 +5,21 @@
 #include "tools/loop_timer.h"
 #include "linalg_core.h"
 #include <ProjectUtils.h>
+#include <WiFi.h>
 #include "device_manager.h"
 #include "display_manager.h"
 #include "user_interface.h"
+#include "calibration_page.h"
 #include "version.h"
 
 
 
 
 /* Changelog:
+ * - 2.2.0 web dashboard and calibration page, network status on the display
+        - home page with tilt, thresholds and settings; calibration page (housing first, then ship)
+        - start screen shows firmware version, WiFi and IP address
+        - updated ProjectUtils-esp32 to v2.5.0
  * - 2.1.1 bugfixes
         - commands without their argument no longer crash the device
         - commands work with CRLF line endings (PlatformIO monitor)
@@ -42,6 +48,30 @@
 
 pu::Config config;
 
+/// shows firmware version and how to reach the device on the display
+void show_network_status() {
+    char version[16];
+    config.firmwareVersion.format(version, sizeof(version));
+
+    String details[ART_STATUS_MAX_DETAILS];
+    uint8_t count = 0;
+    details[count++] = String("Firmware ") + version;
+
+    if (ProjectUtils.wifi().isConnected()) {
+        details[count++] = "WLAN: " + WiFi.SSID();
+        details[count++] = "IP: " + WiFi.localIP().toString();
+        details[count++] = ProjectUtils.wifi().hostname() + ".local";
+    } else if (ProjectUtils.wifi().portalActive()) {
+        details[count++] = "Kein WLAN. Einrichtung ueber:";
+        details[count++] = WiFi.softAPSSID();
+        details[count++] = "http://" + WiFi.softAPIP().toString();
+    } else {
+        details[count++] = "Kein WLAN";
+    }
+
+    display_manager_show_status("Kraeng-o-Meter", details, count);
+}
+
 // debug and system control options
 #define SYSCTRL_LOOPTIMER               // enable loop frequency control, remember to also set the loop freq in the loop_timer.h
 
@@ -64,9 +94,12 @@ void setup() {
     config.githubRepo = GITHUB_REPO;
     config.githubFirmwareAsset = GITHUB_FW_BIN;
     ProjectUtils.begin(config);
+    ui_web_init();
+    calibration_page_init();
     
 
-    display_manager_print(ui_info().c_str());
+    ui_info();  // firmware, network and log on the console
+    show_network_status();
     
 
     delay(100);
@@ -78,6 +111,14 @@ void loop() {
 
     ui_serial_comm_handler();
     ProjectUtils.loop();
+
+    // WiFi connected later than during start-up (or again after a loss): show the new address
+    static bool wifi_connected = ProjectUtils.wifi().isConnected();
+    if (ProjectUtils.wifi().isConnected() != wifi_connected) {
+        wifi_connected = !wifi_connected;
+        if (wifi_connected)
+            show_network_status();
+    }
 
     // calculate angles
     if (enable_measurements)
