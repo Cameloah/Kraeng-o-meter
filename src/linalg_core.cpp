@@ -6,6 +6,8 @@
 #include <Wire.h>
 #include "BasicLinearAlgebra.h"
 #include <cmath>
+#include <atomic>
+#include <mutex>
 
 #include "linalg_core.h"
 #include <ProjectUtils.h>
@@ -126,17 +128,38 @@ void linalg_core_init() {
 // rotation matrix cannot be determined reliably
 #define CALIB_MIN_SINE                          0.5f
 
+// state of the guided calibration; written from loop(), read by the web server task too
+static std::mutex calib_mutex_;
 static CalibrationStep calib_step_ = CalibrationStep::Idle;
-static Matrix<3> calib_first_up_;
+static bool calib_ship_ = false;          // the calibration in progress is the ship's
 static String calib_message_;
+static std::atomic<uint8_t> calib_request_{(uint8_t) CalibrationAction::None};
+static Matrix<3> calib_first_up_;
+
+static void set_calib_state_(CalibrationStep step, const String& message) {
+    std::lock_guard<std::mutex> lock(calib_mutex_);
+    calib_step_ = step;
+    calib_message_ = message;
+}
 
 // values before the last calibration was applied, to restore them when it is discarded
 static struct {
     bool active = false;
     bool ship = false;
-    Matrix<3, 3> mat;
-    bool flag = false;
+    Matrix<3, 3> rot_mat_1_0;
+    Matrix<3, 3> rot_mat_2_1;
+    bool calib_device = false;
+    bool calib_ship = false;
+    int state_mode = 0;
 } calib_backup_;
+
+static Matrix<3, 3> identity_() {
+    Matrix<3, 3> mat;
+    mat.Fill(0);
+    for (int i = 0; i < 3; i++)
+        mat(i, i) = 1;
+    return mat;
+}
 
 /// measures the gravity vector, normalized and flipped: the direction pointing up
 static Matrix<3> measure_up_() {
@@ -177,16 +200,28 @@ static bool compute_ship_(Matrix<3> up, Matrix<3, 3>& rot_mat_2_1) {
     return true;
 }
 
-/// puts a new calibration into effect (RAM only) and remembers the previous one
+/// puts a new calibration into effect (RAM only) and remembers the previous values.
+/// A new housing calibration invalidates the ship calibration, which is relative to it.
+/// The display switches to the coordinate system just calibrated.
 static void apply_calibration_(bool ship, const Matrix<3, 3>& mat) {
-    const char* key = ship ? "rot_mat_2_1" : "rot_mat_1_0";
-    const char* flag = ship ? "calib_ship" : "calib_device";
     calib_backup_.active = true;
     calib_backup_.ship = ship;
-    calib_backup_.mat = get_rot_mat(key);
-    calib_backup_.flag = config_data.getBool(flag);
-    config_data.setBlob(key, (const uint8_t*) &mat, sizeof(Matrix<3, 3>), false);
-    config_data.set(flag, true, false);
+    calib_backup_.rot_mat_1_0 = get_rot_mat("rot_mat_1_0");
+    calib_backup_.rot_mat_2_1 = get_rot_mat("rot_mat_2_1");
+    calib_backup_.calib_device = config_data.getBool("calib_device");
+    calib_backup_.calib_ship = config_data.getBool("calib_ship");
+    calib_backup_.state_mode = config_data.getInt("state_mode");
+
+    if (ship) {
+        config_data.setBlob("rot_mat_2_1", (const uint8_t*) &mat, sizeof(Matrix<3, 3>), false);
+    } else {
+        config_data.setBlob("rot_mat_1_0", (const uint8_t*) &mat, sizeof(Matrix<3, 3>), false);
+        Matrix<3, 3> identity = identity_();
+        config_data.setBlob("rot_mat_2_1", (const uint8_t*) &identity, sizeof(Matrix<3, 3>), false);
+        config_data.set("calib_ship", false, false);
+    }
+    config_data.set(ship ? "calib_ship" : "calib_device", true, false);
+    config_data.set("state_mode", ship ? 2 : 1, false);
 }
 
 /// writes the calibration applied last to flash
@@ -194,9 +229,10 @@ static bool save_calibration_() {
     if (!calib_backup_.active)
         return false;
     calib_backup_.active = false;
-    const bool ship = calib_backup_.ship;
-    return config_data.save(ship ? "rot_mat_2_1" : "rot_mat_1_0") == ESP_OK &&
-           config_data.save(ship ? "calib_ship" : "calib_device") == ESP_OK;
+    bool ok = true;
+    for (const char* key : {"rot_mat_1_0", "rot_mat_2_1", "calib_device", "calib_ship", "state_mode"})
+        ok = config_data.save(key) == ESP_OK && ok;
+    return ok;
 }
 
 /// restores the values from before the calibration applied last
@@ -204,107 +240,129 @@ static void discard_calibration_() {
     if (!calib_backup_.active)
         return;
     calib_backup_.active = false;
-    const bool ship = calib_backup_.ship;
-    config_data.setBlob(ship ? "rot_mat_2_1" : "rot_mat_1_0", (const uint8_t*) &calib_backup_.mat,
-                        sizeof(Matrix<3, 3>), false);
-    config_data.set(ship ? "calib_ship" : "calib_device", calib_backup_.flag, false);
+    config_data.setBlob("rot_mat_1_0", (const uint8_t*) &calib_backup_.rot_mat_1_0, sizeof(Matrix<3, 3>), false);
+    config_data.setBlob("rot_mat_2_1", (const uint8_t*) &calib_backup_.rot_mat_2_1, sizeof(Matrix<3, 3>), false);
+    config_data.set("calib_device", calib_backup_.calib_device, false);
+    config_data.set("calib_ship", calib_backup_.calib_ship, false);
+    config_data.set("state_mode", calib_backup_.state_mode, false);
 }
 
-/// marks a console calibration as running for its lifetime; ends a dashboard calibration first
-struct ConsoleCalibration {
-    ConsoleCalibration() {
-        calibration_cancel();
-        calib_message_ = "";
-        calib_step_ = CalibrationStep::Console;
-    }
-    ~ConsoleCalibration() { calib_step_ = CalibrationStep::Idle; }
-};
-
-CalibrationStep calibration_step() {
-    return calib_step_;
-}
-
-String calibration_instruction() {
-    switch (calib_step_) {
-        case CalibrationStep::DevicePosition1:
-            return "1/2: Gehäuse hochkant auf den Tisch stellen, die Anzeige zeigt nach oben. Dann 'Messen'.";
-        case CalibrationStep::DevicePosition2:
-            return "2/2: Gehäuse 90° zu sich kippen, die Anzeige zeigt nach vorn und liegt gerade. Dann 'Messen'.";
-        case CalibrationStep::ShipPosition:
-            return "Gerät möglichst genau Richtung Bug ausgerichtet einbauen, das Schiff liegt ruhig. Dann 'Messen'.";
-        case CalibrationStep::Confirm:
-            return "Neue Kalibrierung ist aktiv, aber noch nicht gespeichert. Anzeige prüfen, dann 'Speichern' oder 'Verwerfen'.";
-        case CalibrationStep::Console:
-            return "Kalibrierung läuft über die serielle Konsole.";
-        default:
-            return calib_message_.isEmpty() ? String("Gehäuse- oder Schiffskalibrierung starten.") : calib_message_;
-    }
-}
-
-void calibration_start(bool ship) {
-    if (calib_step_ == CalibrationStep::Console)
-        return;
-    discard_calibration_(); // a result not saved yet
-    calib_step_ = ship ? CalibrationStep::ShipPosition : CalibrationStep::DevicePosition1;
-    display_manager_print(ship ? "Kalibrierung im Schiff..." : "Kalibrierung im Gehaeuse...");
-}
-
-void calibration_measure() {
-    Matrix<3, 3> mat;
-    switch (calib_step_) {
-        case CalibrationStep::DevicePosition1:
-            calib_first_up_ = measure_up_();
-            calib_step_ = CalibrationStep::DevicePosition2;
-            break;
-
-        case CalibrationStep::DevicePosition2:
-            if (!compute_device_(calib_first_up_, measure_up_(), mat)) {
-                calib_message_ = "Fehlgeschlagen: die beiden Lagen unterscheiden sich zu wenig. Bitte erneut starten.";
-                calib_step_ = CalibrationStep::Idle;
-                display_manager_print("Kalibrierung fehlgeschlagen");
-                break;
-            }
-            apply_calibration_(false, mat);
-            calib_step_ = CalibrationStep::Confirm;
-            break;
-
-        case CalibrationStep::ShipPosition:
-            if (!compute_ship_(measure_up_(), mat)) {
-                calib_message_ = "Fehlgeschlagen: das Gerät ist zu stark gekippt eingebaut. Bitte erneut starten.";
-                calib_step_ = CalibrationStep::Idle;
-                display_manager_print("Kalibrierung fehlgeschlagen");
-                break;
-            }
-            apply_calibration_(true, mat);
-            calib_step_ = CalibrationStep::Confirm;
-            break;
-
-        default:
-            break;
-    }
-}
-
-void calibration_save() {
-    if (calib_step_ != CalibrationStep::Confirm)
-        return;
-    calib_step_ = CalibrationStep::Idle;
-    if (save_calibration_()) {
-        calib_message_ = "Kalibrierung gespeichert.";
-        display_manager_print("Kalibrierung gespeichert");
-    } else {
-        calib_message_ = "Fehler beim Speichern. Bei Neustart ist möglicherweise Re-Kalibrierung nötig!";
-        ProjectUtils.log().error("Kalibrierung konnte nicht gespeichert werden.");
-    }
-}
-
-void calibration_cancel() {
+static void calibration_cancel_() {
     if (calib_step_ == CalibrationStep::Idle || calib_step_ == CalibrationStep::Console)
         return;
     const bool pending = calib_step_ == CalibrationStep::Confirm;
     discard_calibration_();
-    calib_step_ = CalibrationStep::Idle;
-    calib_message_ = pending ? "Kalibrierung verworfen, die vorherige gilt wieder." : "Kalibrierung abgebrochen.";
+    set_calib_state_(CalibrationStep::Idle, pending ? "Kalibrierung verworfen, die vorherige gilt wieder."
+                                                    : "Kalibrierung abgebrochen.");
     display_manager_print(pending ? "Kalibrierung verworfen" : "Kalibrierung abgebrochen");
+}
+
+/// marks a console calibration as running for its lifetime; ends a guided calibration first
+struct ConsoleCalibration {
+    ConsoleCalibration() {
+        calib_request_ = (uint8_t) CalibrationAction::None;
+        calibration_cancel_();
+        set_calib_state_(CalibrationStep::Console, "");
+    }
+    ~ConsoleCalibration() { set_calib_state_(CalibrationStep::Idle, ""); }
+};
+
+CalibrationStatus calibration_status() {
+    std::lock_guard<std::mutex> lock(calib_mutex_);
+    return {calib_step_, calib_ship_, calib_message_};
+}
+
+String calibration_check(CalibrationAction action) {
+    const CalibrationStep step = calibration_status().step;
+    if (step == CalibrationStep::Console)
+        return "Es läuft gerade eine Kalibrierung über die serielle Konsole.";
+    switch (action) {
+        case CalibrationAction::StartShip:
+            if (!config_data.getBool("calib_device"))
+                return "Zuerst das Gehäuse kalibrieren.";
+            return "";
+        case CalibrationAction::StartDevice:
+            return "";
+        case CalibrationAction::Measure:
+            return step == CalibrationStep::DevicePosition1 || step == CalibrationStep::DevicePosition2 ||
+                           step == CalibrationStep::ShipPosition
+                       ? "" : "Es wartet keine Messung.";
+        case CalibrationAction::Save:
+            return step == CalibrationStep::Confirm ? "" : "Es gibt keine neue Kalibrierung zu speichern.";
+        case CalibrationAction::Cancel:
+            return "";
+        default:
+            return "Unbekannte Aktion.";
+    }
+}
+
+void calibration_request(CalibrationAction action) {
+    calib_request_ = (uint8_t) action;
+}
+
+void calibration_loop() {
+    const auto action = (CalibrationAction) calib_request_.exchange((uint8_t) CalibrationAction::None);
+    if (action == CalibrationAction::None || !calibration_check(action).isEmpty())
+        return;
+
+    Matrix<3, 3> mat;
+    switch (action) {
+        case CalibrationAction::StartDevice:
+        case CalibrationAction::StartShip: {
+            const bool ship = action == CalibrationAction::StartShip;
+            discard_calibration_(); // a result not saved yet
+            {
+                std::lock_guard<std::mutex> lock(calib_mutex_);
+                calib_ship_ = ship;
+            }
+            set_calib_state_(ship ? CalibrationStep::ShipPosition : CalibrationStep::DevicePosition1, "");
+            display_manager_print(ship ? "Kalibrierung im Schiff..." : "Kalibrierung im Gehaeuse...");
+            break;
+        }
+
+        case CalibrationAction::Measure:
+            if (calib_step_ == CalibrationStep::DevicePosition1) {
+                calib_first_up_ = measure_up_();
+                set_calib_state_(CalibrationStep::DevicePosition2, "");
+            } else if (calib_step_ == CalibrationStep::DevicePosition2) {
+                if (!compute_device_(calib_first_up_, measure_up_(), mat)) {
+                    set_calib_state_(CalibrationStep::Idle,
+                                     "Fehlgeschlagen: die beiden Lagen unterscheiden sich zu wenig. Bitte erneut starten.");
+                    display_manager_print("Kalibrierung fehlgeschlagen");
+                    break;
+                }
+                apply_calibration_(false, mat);
+                set_calib_state_(CalibrationStep::Confirm, "");
+            } else if (calib_step_ == CalibrationStep::ShipPosition) {
+                if (!compute_ship_(measure_up_(), mat)) {
+                    set_calib_state_(CalibrationStep::Idle,
+                                     "Fehlgeschlagen: das Gerät ist zu stark gekippt eingebaut. Bitte erneut starten.");
+                    display_manager_print("Kalibrierung fehlgeschlagen");
+                    break;
+                }
+                apply_calibration_(true, mat);
+                set_calib_state_(CalibrationStep::Confirm, "");
+            }
+            break;
+
+        case CalibrationAction::Save:
+            if (save_calibration_()) {
+                set_calib_state_(CalibrationStep::Idle, "Kalibrierung gespeichert.");
+                display_manager_print("Kalibrierung gespeichert");
+            } else {
+                set_calib_state_(CalibrationStep::Idle,
+                                 "Fehler beim Speichern. Bei Neustart ist möglicherweise Re-Kalibrierung nötig!");
+                ProjectUtils.log().error("Kalibrierung konnte nicht gespeichert werden.");
+            }
+            break;
+
+        case CalibrationAction::Cancel:
+            calibration_cancel_();
+            break;
+
+        default:
+            break;
+    }
 }
 
 /// waits for console input; returns false if the user typed 'abbruch'
@@ -394,6 +452,10 @@ void calibrate_ship() {
      * 4. draw orthnorm vec between e_y_ship and e_z_ship and save as e_x_ship
      * 5. save R_1_2 to later rotate device data to ship frame
      */
+    if (!config_data.getBool("calib_device")) {
+        ProjectUtils.console().println("Zuerst muss das Gehäuse kalibriert werden: 'konfiguriere -r 1 --auto'.");
+        return;
+    }
     ConsoleCalibration running;
 
     ProjectUtils.console().println("Schiffs-Kalibrierung");

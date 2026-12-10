@@ -27,26 +27,29 @@ void calibrate_device();
 ///        in ship coordinates.
 void calibrate_ship();
 
-/// steps of a guided calibration (dashboard); Console while one runs on the serial console
+/// steps of a guided calibration (web page); Console while one runs on the serial console
 enum class CalibrationStep : uint8_t { Idle, DevicePosition1, DevicePosition2, ShipPosition, Confirm, Console };
 
-/// \brief current step of the guided calibration
-CalibrationStep calibration_step();
+/// what the web page asks for; carried out from loop() by calibration_loop()
+enum class CalibrationAction : uint8_t { None, StartDevice, StartShip, Measure, Save, Cancel };
 
-/// \brief what the user has to do next, or the result of the last calibration
-String calibration_instruction();
+struct CalibrationStatus {
+    CalibrationStep step;
+    bool ship;          ///< the calibration in progress is the ship's (else the housing's)
+    String message;     ///< result of the last calibration, empty while one is running
+};
 
-/// \brief starts a guided calibration of the device (housing) or ship frame; discards a result not saved yet
-void calibration_start(bool ship);
+/// \brief state of the guided calibration; safe to call from any task
+CalibrationStatus calibration_status();
 
-/// \brief measures the position for the current step; after the last one the new calibration is in effect
-void calibration_measure();
+/// \brief why `action` is not possible right now, or an empty string; safe to call from any task
+String calibration_check(CalibrationAction action);
 
-/// \brief saves the calibration in effect after the last step to flash
-void calibration_save();
+/// \brief asks for `action` to be carried out by calibration_loop(); safe to call from any task
+void calibration_request(CalibrationAction action);
 
-/// \brief cancels a guided calibration, or discards its result and restores the previous calibration
-void calibration_cancel();
+/// \brief carries out a requested calibration action (measuring reads the sensor); call from loop()
+void calibration_loop();
 
 /// \brief calculates tilt angle in x and y axis by rotating first to device then to ship frame
 /// \param sensor_data array with raw acceleration sensor data in m/s

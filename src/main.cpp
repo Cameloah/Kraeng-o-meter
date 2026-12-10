@@ -9,6 +9,7 @@
 #include "device_manager.h"
 #include "display_manager.h"
 #include "user_interface.h"
+#include "calibration_page.h"
 #include "version.h"
 
 
@@ -90,6 +91,7 @@ void setup() {
     config.githubFirmwareAsset = GITHUB_FW_BIN;
     ProjectUtils.begin(config);
     ui_web_init();
+    calibration_page_init();
     
 
     ui_info();  // firmware, network and log on the console
@@ -105,6 +107,7 @@ void loop() {
 
     ui_serial_comm_handler();
     ProjectUtils.loop();
+    calibration_loop();
 
     // WiFi connected later than during start-up (or again after a loss): show the new address
     static bool wifi_connected = ProjectUtils.wifi().isConnected();

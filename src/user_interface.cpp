@@ -487,12 +487,6 @@ void ui_web_init() {
             .color(pu::Color::Green);
     home.indicator("Schiff kalibriert", []() { return config_data.getBool("calib_ship"); })
             .color(pu::Color::Green);
-    home.value("Nächster Schritt", []() { return calibration_instruction(); });
-    home.button("Gehäuse kalibrieren", []() { calibration_start(false); });
-    home.button("Schiff kalibrieren", []() { calibration_start(true); });
-    home.button("Messen", []() { calibration_measure(); });
-    home.button("Speichern", []() { calibration_save(); }).color(pu::Color::Green);
-    home.button("Verwerfen / Abbrechen", []() { calibration_cancel(); }).color(pu::Color::Red);
 }
 
 void ui_serial_comm_handler() {
