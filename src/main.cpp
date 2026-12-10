@@ -5,6 +5,7 @@
 #include "tools/loop_timer.h"
 #include "linalg_core.h"
 #include <ProjectUtils.h>
+#include <WiFi.h>
 #include "device_manager.h"
 #include "display_manager.h"
 #include "user_interface.h"
@@ -42,6 +43,30 @@
 
 pu::Config config;
 
+/// shows firmware version and how to reach the device on the display
+void show_network_status() {
+    char version[16];
+    config.firmwareVersion.format(version, sizeof(version));
+
+    String details[ART_STATUS_MAX_DETAILS];
+    uint8_t count = 0;
+    details[count++] = String("Firmware ") + version;
+
+    if (ProjectUtils.wifi().isConnected()) {
+        details[count++] = "WLAN: " + WiFi.SSID();
+        details[count++] = "IP: " + WiFi.localIP().toString();
+        details[count++] = ProjectUtils.wifi().hostname() + ".local";
+    } else if (ProjectUtils.wifi().portalActive()) {
+        details[count++] = "Kein WLAN. Einrichtung ueber:";
+        details[count++] = WiFi.softAPSSID();
+        details[count++] = "http://" + WiFi.softAPIP().toString();
+    } else {
+        details[count++] = "Kein WLAN";
+    }
+
+    display_manager_show_status("Kraeng-o-Meter", details, count);
+}
+
 // debug and system control options
 #define SYSCTRL_LOOPTIMER               // enable loop frequency control, remember to also set the loop freq in the loop_timer.h
 
@@ -66,7 +91,8 @@ void setup() {
     ProjectUtils.begin(config);
     
 
-    display_manager_print(ui_info().c_str());
+    ui_info();  // firmware, network and log on the console
+    show_network_status();
     
 
     delay(100);
@@ -78,6 +104,14 @@ void loop() {
 
     ui_serial_comm_handler();
     ProjectUtils.loop();
+
+    // WiFi connected later than during start-up (or again after a loss): show the new address
+    static bool wifi_connected = ProjectUtils.wifi().isConnected();
+    if (ProjectUtils.wifi().isConnected() != wifi_connected) {
+        wifi_connected = !wifi_connected;
+        if (wifi_connected)
+            show_network_status();
+    }
 
     // calculate angles
     if (enable_measurements)
