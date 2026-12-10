@@ -65,8 +65,10 @@ void _draw_ring(int32_t x_center, int32_t y_center, int32_t r_i, int32_t r_o, ui
 }
 
 void _draw_2dframe() {
-    float* threshold_angle_x = static_cast<float*>(config_data.get("th_angle_x"));
-    float* threshold_angle_y = static_cast<float*>(config_data.get("th_angle_y"));
+    float threshold_angle_x[2];
+    get_threshold("th_angle_x", threshold_angle_x);
+    float threshold_angle_y[2];
+    get_threshold("th_angle_y", threshold_angle_y);
 
     // get max thresholds in x and y aka two half axies of an ellipsoid
     float threshold_y_max = abs(threshold_angle_x[0]) > abs(threshold_angle_x[1]) ? abs(

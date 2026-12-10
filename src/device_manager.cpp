@@ -7,11 +7,10 @@
 #include <Wire.h>
 
 #include "device_manager.h"
+#include <ProjectUtils.h>
 #include "tools/loop_timer.h"
 #include "linalg_core.h"
 
-#include "ram_log.h"
-#include "webserial_monitor.h"
 
 Adafruit_MPU6050 sensor_imu;
 // state variables
@@ -24,75 +23,75 @@ bool flag_threshold_violation_angle_y = false;
 
 void device_manager_init_imu() {
     // Try to initialize
-    DualSerial.println("Searching for MPU6050 chip...");
+    ProjectUtils.console().println("Searching for MPU6050 chip...");
 
     double t_0_init = millis();
     while (!sensor_imu.begin()) {
         if (MPU6050_INIT_TIMEOUT < (millis() - t_0_init)) {
-            DualSerial.println("No IMU found!");
+            ProjectUtils.console().println("No IMU found!");
             return;
         }
     }
-    DualSerial.println("MPU6050 Found!");
+    ProjectUtils.console().println("MPU6050 Found!");
 
     // Set sensor ranges
     sensor_imu.setAccelerometerRange(MPU6050_ACCEL_RANGE_G);
-    DualSerial.print("Accelerometer range set to: ");
+    ProjectUtils.console().print("Accelerometer range set to: ");
     switch (sensor_imu.getAccelerometerRange()) {
         case MPU6050_RANGE_2_G:
-            DualSerial.println("+-2G");
+            ProjectUtils.console().println("+-2G");
             break;
         case MPU6050_RANGE_4_G:
-            DualSerial.println("+-4G");
+            ProjectUtils.console().println("+-4G");
             break;
         case MPU6050_RANGE_8_G:
-            DualSerial.println("+-8G");
+            ProjectUtils.console().println("+-8G");
             break;
         case MPU6050_RANGE_16_G:
-            DualSerial.println("+-16G");
+            ProjectUtils.console().println("+-16G");
             break;
     }
 
     sensor_imu.setGyroRange(MPU6050_GYRO_RANGE_DEG);
-    DualSerial.print("Gyro range set to: ");
+    ProjectUtils.console().print("Gyro range set to: ");
     switch (sensor_imu.getGyroRange()) {
         case MPU6050_RANGE_250_DEG:
-            DualSerial.println("+- 250 deg/s");
+            ProjectUtils.console().println("+- 250 deg/s");
             break;
         case MPU6050_RANGE_500_DEG:
-            DualSerial.println("+- 500 deg/s");
+            ProjectUtils.console().println("+- 500 deg/s");
             break;
         case MPU6050_RANGE_1000_DEG:
-            DualSerial.println("+- 1000 deg/s");
+            ProjectUtils.console().println("+- 1000 deg/s");
             break;
         case MPU6050_RANGE_2000_DEG:
-            DualSerial.println("+- 2000 deg/s");
+            ProjectUtils.console().println("+- 2000 deg/s");
             break;
     }
 
     sensor_imu.setFilterBandwidth(MPU6050_FILTER_BW_HZ);
-    DualSerial.print("Filter bandwidth set to: ");
+    ProjectUtils.console().print("Filter bandwidth set to: ");
     switch (sensor_imu.getFilterBandwidth()) {
         case MPU6050_BAND_260_HZ:
-            DualSerial.println("260 Hz");
+            ProjectUtils.console().println("260 Hz");
             break;
         case MPU6050_BAND_184_HZ:
-            DualSerial.println("184 Hz");
+            ProjectUtils.console().println("184 Hz");
             break;
         case MPU6050_BAND_94_HZ:
-            DualSerial.println("94 Hz");
+            ProjectUtils.console().println("94 Hz");
             break;
         case MPU6050_BAND_44_HZ:
-            DualSerial.println("44 Hz");
+            ProjectUtils.console().println("44 Hz");
             break;
         case MPU6050_BAND_21_HZ:
-            DualSerial.println("21 Hz");
+            ProjectUtils.console().println("21 Hz");
             break;
         case MPU6050_BAND_10_HZ:
-            DualSerial.println("10 Hz");
+            ProjectUtils.console().println("10 Hz");
             break;
         case MPU6050_BAND_5_HZ:
-            DualSerial.println("5 Hz");
+            ProjectUtils.console().println("5 Hz");
             break;
     }
 }
@@ -108,8 +107,10 @@ void device_manager_init() {
 
 void device_manager_check_warning() {
     // check if angles are outside of threshold
-    float* threshold_angle_x = static_cast<float*>(config_data.get("th_angle_x"));
-    float* threshold_angle_y = static_cast<float*>(config_data.get("th_angle_y"));
+    float threshold_angle_x[2];
+    get_threshold("th_angle_x", threshold_angle_x);
+    float threshold_angle_y[2];
+    get_threshold("th_angle_y", threshold_angle_y);
 
     if (angles_x_y[0] < threshold_angle_x[0] || angles_x_y[0] > threshold_angle_x[1])
         flag_threshold_violation_angle_x = true;
@@ -126,7 +127,7 @@ void device_manager_check_warning() {
 
     if (flag_threshold_violation_angle_x || flag_threshold_violation_angle_y) {
         // activate relay if config is activated
-        if (*config_data.getBool("ext_warning")) {
+        if (config_data.getBool("ext_warning")) {
             digitalWrite(PIN_EXTERNAL_WARNING_RELAY_1, LOW);
         } 
         else {
@@ -138,7 +139,7 @@ void device_manager_check_warning() {
 }
 
 void device_manager_filter_mavg(const float* new_angles, float* angles) {
-    float filter_factor = *config_data.getFloat("filter_factor");
+    float filter_factor = config_data.getFloat("filter_factor");
     for (int i = 0; i < 2; ++i) {
         angles[i] = (float) (new_angles[i] * (filter_factor / FREQ_LOOP_CYCLE_HZ)
                     + (1 - (filter_factor / FREQ_LOOP_CYCLE_HZ)) * angles[i]);
