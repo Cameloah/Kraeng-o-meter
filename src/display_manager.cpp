@@ -210,6 +210,8 @@ void display_manager_print(const char c[]) {
                                         4);
     }
 
+    free(input);
+
     sprite_monitor.drawRoundRect(0, 0, ART_PRINT_TEXTFIELD_WIDTH, ART_PRINT_TEXTFIELD_HEIGHT, 5, WHITE);
 
     // update display at least once to display print
@@ -231,6 +233,7 @@ void display_manager_update() {
     }
 
     // execute and display the sprite on screen my calling the driver and passing the sprite data pointer
-    gfx->draw8bitRGBBitmap(0, 0, (uint8_t*) sprite_total.getPointer(), 240, 320);
+    gfx->draw8bitRGBBitmap(0, 0, (uint8_t*) sprite_total.getPointer(),
+                           DISPLAY_MANAGER_DISPLAY_SIZE, DISPLAY_MANAGER_DISPLAY_SIZE);
 }
 

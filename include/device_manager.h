@@ -31,7 +31,9 @@ extern bool flag_threshold_violation_angle_x;
 extern bool flag_threshold_violation_angle_y;
 
 /// \brief initializes the IMU
-void device_manager_init_imu();
+/// \param timeout_ms how long to keep trying; 0 tries once
+/// \return true if the IMU was found
+bool device_manager_init_imu(uint32_t timeout_ms = MPU6050_INIT_TIMEOUT);
 
 /// \brief initializes the GPIOs, imu communication, sets its accel, gyro and filter parameters
 void device_manager_init();

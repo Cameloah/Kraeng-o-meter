@@ -95,14 +95,14 @@ void loop() {
 
             case 2:
                 if (get_calibration_state() == 2) {
-                    ProjectUtils.console().println("Nicht möglich. Schiffskoordinatensystem nicht kalibriert.");
-                    put_state_mode(1);
+                    ProjectUtils.console().println("Nicht möglich. Gehäusekoordinatensystem nicht kalibriert.");
+                    put_state_mode(0);
                     delay(2000);
                     break;
                 }
                 else if (get_calibration_state() == 1){
-                    ProjectUtils.console().println("Nicht möglich. Gehäusekoordinatensystem nicht kalibriert.");
-                    put_state_mode(0);
+                    ProjectUtils.console().println("Nicht möglich. Schiffskoordinatensystem nicht kalibriert.");
+                    put_state_mode(1);
                     delay(2000);
                     break;
                 }
