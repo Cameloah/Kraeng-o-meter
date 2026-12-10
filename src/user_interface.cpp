@@ -13,6 +13,42 @@
 #include "linalg_core.h"
 
 
+void ui_flush_input() {
+    while (ProjectUtils.console().available() > 0)
+        ProjectUtils.console().read();
+}
+
+size_t ui_read_input(char* buffer, size_t capacity) {
+    delay(50); // wait a bit for transfer of all serial data
+    size_t length = 0;
+    while (length + 1 < capacity && ProjectUtils.console().available() > 0) {
+        int c = ProjectUtils.console().read();
+        if (c < 0)
+            break;
+        buffer[length++] = (char) c;
+    }
+    buffer[length] = '\0';
+    ui_flush_input();
+    return length;
+}
+
+size_t ui_wait_input(char* buffer, size_t capacity) {
+    while (ProjectUtils.console().available() == 0) {
+        ProjectUtils.loop();
+        delay(10);
+    }
+    return ui_read_input(buffer, capacity);
+}
+
+/// parses a float; returns false if the text is missing or not a number
+static bool parse_float_(const char* text, float& value) {
+    if (text == nullptr)
+        return false;
+    char* end = nullptr;
+    value = strtof(text, &end);
+    return end != text && *end == '\0' && !isnan(value) && !isinf(value);
+}
+
 bool enable_serial_stream = false;
 bool enable_serial_verbose = false;
 bool enable_measurements = true;
@@ -34,7 +70,7 @@ String matrixToString(const Matrix<3, 3>& matrix) {
 
 void ui_config() {
     // extract next word
-    char* sub_key = strtok(nullptr, " \n");
+    char* sub_key = strtok(nullptr, UI_DELIMITERS);
 
     if (sub_key == nullptr) {
         ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
@@ -57,11 +93,16 @@ void ui_config() {
     // calibration of coordinate frames
     if (!strcmp(sub_key, "-r")) {
         // convert to int
-        sub_key = strtok(nullptr, " \n");
-        auto index_rotmat = (int8_t) atof(sub_key);
+        sub_key = strtok(nullptr, UI_DELIMITERS);
+        if (sub_key == nullptr || (strcmp(sub_key, "1") != 0 && strcmp(sub_key, "2") != 0)) {
+            ProjectUtils.console().println(
+                    "\nUnbekanntes Koordinatensystem. '1' für Gehäusekalibrierung und '2' für Schiffskalibrierung.");
+            return;
+        }
+        int8_t index_rotmat = (int8_t) (sub_key[0] - '0');
 
         // get user intention
-        sub_key = strtok(nullptr, " \n");
+        sub_key = strtok(nullptr, UI_DELIMITERS);
         if(sub_key == nullptr)
         {
             ProjectUtils.console().println("\nEs muss ein Wert übergeben werden.");
@@ -84,7 +125,7 @@ void ui_config() {
             return;
         }
 
-        char* input_rotmat = strtok(sub_key, "[], \n");
+        char* input_rotmat = strtok(sub_key, "[], \r\n");
         float rot_mat[9];
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j) {
@@ -92,11 +133,11 @@ void ui_config() {
                     ProjectUtils.console().println("Unzulässige Werte");
                     return;
                 }
-                if (index_rotmat == 1)
-                    rot_mat[i*3 + j] = atof(input_rotmat);
-                else
-                    rot_mat[i*3 + j] = atof(input_rotmat);
-                input_rotmat = strtok(nullptr, "[], \n");
+                if (!parse_float_(input_rotmat, rot_mat[i*3 + j])) {
+                    ProjectUtils.console().println("Unzulässige Werte");
+                    return;
+                }
+                input_rotmat = strtok(nullptr, "[], \r\n");
             }
         }
 
@@ -119,17 +160,19 @@ void ui_config() {
     // set thresholds
     else if (!strcmp(sub_key, "-s")) {
         float user_input;
-        char* axis_key = strtok(nullptr, " \n");
-        sub_key = strtok(nullptr, " \n");
+        char* axis_key = strtok(nullptr, UI_DELIMITERS);
+        sub_key = strtok(nullptr, UI_DELIMITERS);
 
-        if(sub_key == nullptr)
+        if(axis_key == nullptr || sub_key == nullptr)
         {
-            ProjectUtils.console().println("\nEs muss ein Wert übergeben werden.");
+            ProjectUtils.console().println("\nEs muss eine Richtung und ein Wert übergeben werden.");
             return;
         }
 
-        // import float
-        user_input = atof(sub_key);
+        if (strcmp(sub_key, "--auto") != 0 && !parse_float_(sub_key, user_input)) {
+            ProjectUtils.console().println("\nUngültiger Wert. Erwartet wird eine Zahl in Grad, z.B. 2.5");
+            return;
+        }
 
         if (!strcmp(sub_key, "--auto")) {
             // if option auto is provided copy data from main angles array
@@ -183,8 +226,8 @@ void ui_config() {
 
     // toggle external warning signal
     else if(!strcmp(sub_key, "--extern")) {
-        sub_key = strtok(nullptr, " \n");
-        uint8_t user_input = *sub_key - '0';
+        sub_key = strtok(nullptr, UI_DELIMITERS);
+        uint8_t user_input = (sub_key != nullptr && sub_key[1] == '\0') ? sub_key[0] - '0' : 0xFF;
 
         switch (user_input) {
             case 1:
@@ -212,15 +255,21 @@ void ui_config() {
 
     // set filter parameter for sensor data
     else if(!strcmp(sub_key, "--filter")) {
-        sub_key = strtok(nullptr, " \n");
-        // import float
-        float user_input = atof(sub_key);
+        sub_key = strtok(nullptr, UI_DELIMITERS);
+        float user_input;
+        // the filter weight per cycle is user_input / FREQ_LOOP_CYCLE_HZ, which must be within (0, 1]
+        if (!parse_float_(sub_key, user_input) || user_input <= 0 || user_input > FREQ_LOOP_CYCLE_HZ) {
+            ProjectUtils.console() << "\nUngültige Filterhärte. Erlaubt sind Werte größer 0 bis "
+                                   << FREQ_LOOP_CYCLE_HZ << ", Standardwert: 1.0\n";
+            return;
+        }
 
         esp_err_t retval = config_data.set("filter_factor", user_input, true);
         if (retval != ESP_OK) {
             ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
             ProjectUtils.console() << "Fehler beim Speichern.\n"; 
         }
+        else ProjectUtils.console() << "Filterhärte auf " << user_input << " gesetzt.\n";
     }
 
     else {
@@ -239,11 +288,10 @@ void ui_config() {
 
 void ui_mode() {
     // extract next word
-    char* sub_key = strtok(nullptr, " \n");
-    // convert to int
-    auto new_mode = (int8_t) atof(sub_key);
+    char* sub_key = strtok(nullptr, UI_DELIMITERS);
     // check if within boundaries
-    if (new_mode >= 0 && new_mode <= 2) {
+    if (sub_key != nullptr && sub_key[0] >= '0' && sub_key[0] <= '2' && sub_key[1] == '\0') {
+        auto new_mode = (int8_t) (sub_key[0] - '0');
         put_state_mode(new_mode);
         ProjectUtils.console() << "Ändere Ausgabemodus auf " << config_data.getInt("state_mode") << "\n";
     }
@@ -252,7 +300,7 @@ void ui_mode() {
 
 void ui_stream() {
     // extract next word
-    char* sub_key = strtok(nullptr, " \n");
+    char* sub_key = strtok(nullptr, UI_DELIMITERS);
 
     if (sub_key == nullptr) {
         ProjectUtils.console().println("\nFehlender Parameter. Optionen sind '--start' und '--stop'.");
@@ -260,7 +308,7 @@ void ui_stream() {
     }
 
     if (!strcmp(sub_key, "--start")) {
-        sub_key = strtok(nullptr, " \n");
+        sub_key = strtok(nullptr, UI_DELIMITERS);
         enable_serial_stream = true;
 
         if (sub_key == nullptr)
@@ -283,7 +331,7 @@ void ui_stream() {
 }
 
 void ui_memory() {
-    char* sub_key = strtok(nullptr, " \n");
+    char* sub_key = strtok(nullptr, UI_DELIMITERS);
 
     if (sub_key == nullptr) {
         ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
@@ -293,33 +341,21 @@ void ui_memory() {
 
     if (!strcmp(sub_key, "--alles")) {
         ProjectUtils.console() << "\n";
-        String payload;
 
         float th_x[2], th_y[2];
-        switch(config_data.loadAll()) {
-            case ESP_ERR_NOT_FOUND:
-                ProjectUtils.console().println("Keine Daten gefunden.");
-                break;
-
-            case ESP_OK:
-                get_threshold("th_angle_x", th_x);
-                get_threshold("th_angle_y", th_y);
-                payload = "Konfigurationsdaten aus Speicher: \n";
-                payload += "Externes Warnsignal:                     " + String(config_data.getBool("ext_warning")) + '\n' +
-                "Gehäusesystem kalibriert:                " + String(config_data.getBool("calib_device")) + '\n' +
-                "Schiffssystem kalibriert:                " + String(config_data.getBool("calib_ship")) + '\n' +
-                "Schwellwert für Bug und Heck             " + String(th_x[0]) + "°, " + String(th_x[1]) + "°\n" +
-                "Schwellwert für Backbord und Steuerbord  " + String(th_y[0]) + "°, " + String(th_y[1]) + "°\n" +
-                "Filterhärte:                             " + String(config_data.getFloat("filter_factor")) + '\n' +
-                "Ausgabemodus:                            " + String(config_data.getInt("state_mode")) + '\n' +
-                "Gehäuserotationsmatrix R_1_0:            " + matrixToString(get_rot_mat("rot_mat_1_0")) + '\n' +
-                "Schiffsrotationsmatrix R_2_1:            " + matrixToString(get_rot_mat("rot_mat_2_1")) + '\n';
-                ProjectUtils.console().print(payload);
-                break;
-
-            default:
-                ProjectUtils.console().println("Unbekannter Speicherfehler.");
-        }
+        get_threshold("th_angle_x", th_x);
+        get_threshold("th_angle_y", th_y);
+        String payload = "Aktuelle Konfigurationsdaten: \n";
+        payload += "Externes Warnsignal:                     " + String(config_data.getBool("ext_warning")) + '\n' +
+        "Gehäusesystem kalibriert:                " + String(config_data.getBool("calib_device")) + '\n' +
+        "Schiffssystem kalibriert:                " + String(config_data.getBool("calib_ship")) + '\n' +
+        "Schwellwert für Bug und Heck             " + String(th_x[0]) + "°, " + String(th_x[1]) + "°\n" +
+        "Schwellwert für Backbord und Steuerbord  " + String(th_y[0]) + "°, " + String(th_y[1]) + "°\n" +
+        "Filterhärte:                             " + String(config_data.getFloat("filter_factor")) + '\n' +
+        "Ausgabemodus:                            " + String(config_data.getInt("state_mode")) + '\n' +
+        "Gehäuserotationsmatrix R_1_0:            " + matrixToString(get_rot_mat("rot_mat_1_0")) + '\n' +
+        "Schiffsrotationsmatrix R_2_1:            " + matrixToString(get_rot_mat("rot_mat_2_1")) + '\n';
+        ProjectUtils.console().print(payload);
     }
 
     else if (!strcmp(sub_key, "--löschen")) {
@@ -365,7 +401,7 @@ String ui_info() {
 }
 
 void ui_debug() {
-    char* sub_key = strtok(nullptr, " \n");
+    char* sub_key = strtok(nullptr, UI_DELIMITERS);
 
     if (sub_key == nullptr) {
         ProjectUtils.console() << "\nUngültiger Befehl. Mindestens einer der folgenden Parameter fehlt:\n" <<
@@ -373,6 +409,7 @@ void ui_debug() {
         "      --reinit              - Reinitialisiere den Sensor\n" <<
         "      --reboot              - Neustarten des Geräts\n" <<
         "      --aktiviere           - Aktivieren oder Deaktivieren des Sensors\n\n";
+        return;
     }
 
     if (!strcmp(sub_key, "--einzel"))
@@ -385,14 +422,13 @@ void ui_debug() {
         esp_restart();
 
     else if (!strcmp(sub_key, "--aktiviere")) {
-        sub_key = strtok(nullptr, " \n");
+        sub_key = strtok(nullptr, UI_DELIMITERS);
 
-        if(sub_key == nullptr)
+        if (sub_key == nullptr || (strcmp(sub_key, "0") != 0 && strcmp(sub_key, "1") != 0)) {
+            ProjectUtils.console().println("Ungültiger Parameter. Wert '1' oder '0' zum Aktivieren bzw. Deaktivieren.");
             return;
-        
-        // convert to int
-        uint8_t user_int = *sub_key - '0';
-        enable_measurements = user_int;
+        }
+        enable_measurements = sub_key[0] == '1';
     }
 
     else {
@@ -408,17 +444,13 @@ void ui_debug() {
 
 void ui_serial_comm_handler() {
     // listen for user input
-    if (ProjectUtils.console().available())
-        delay(50); // wait a bit for transfer of all serial data
-    uint8_t rx_available_bytes = ProjectUtils.console().available();
-    if (rx_available_bytes > 0) {
-        // import entire string until "\n"
-        char rx_user_input[rx_available_bytes + 1];
-        size_t rx_len = ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-        rx_user_input[rx_len] = '\0';
+    if (ProjectUtils.console().available() > 0) {
+        // import the entire line
+        char rx_user_input[256];
+        ui_read_input(rx_user_input, sizeof(rx_user_input));
 
         // extract first word as command key
-        char* rx_command_key = strtok(rx_user_input, " \n");
+        char* rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
 
         // catch exception where no token was sent
         if (rx_command_key == nullptr)
@@ -464,8 +496,6 @@ void ui_serial_comm_handler() {
             ProjectUtils.console().println("\nUnbekannter Befehl. Nutzen Sie 'hilfe' um eine Liste aller verfügbaren Befehle und deren Syntax zu erhalten.");
         }
 
-        // flush serial buffer
-        ProjectUtils.console().readString();
 
         ProjectUtils.console() << '\n';
         if (enable_serial_stream)

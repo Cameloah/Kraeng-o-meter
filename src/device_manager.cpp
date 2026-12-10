@@ -21,16 +21,17 @@ bool flag_threshold_violation_angle_y = false;
 
 
 
-void device_manager_init_imu() {
+bool device_manager_init_imu(uint32_t timeout_ms) {
     // Try to initialize
     ProjectUtils.console().println("Searching for MPU6050 chip...");
 
-    double t_0_init = millis();
+    uint32_t t_0_init = millis();
     while (!sensor_imu.begin()) {
-        if (MPU6050_INIT_TIMEOUT < (millis() - t_0_init)) {
+        if (millis() - t_0_init >= timeout_ms) {
             ProjectUtils.console().println("No IMU found!");
-            return;
+            return false;
         }
+        delay(10);
     }
     ProjectUtils.console().println("MPU6050 Found!");
 
@@ -94,6 +95,7 @@ void device_manager_init_imu() {
             ProjectUtils.console().println("5 Hz");
             break;
     }
+    return true;
 }
 
 void device_manager_init() {

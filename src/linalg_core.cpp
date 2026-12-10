@@ -11,10 +11,13 @@
 #include <ProjectUtils.h>
 #include "device_manager.h"
 #include "display_manager.h"
+#include "user_interface.h"
 
 
 
 pu::Settings config_data;
+
+#define LINALG_CORE_REINIT_INTERVAL_MS          10000
 
 Matrix<3, 3> get_rot_mat(const char* key) {
     Matrix<3, 3> mat;
@@ -49,10 +52,6 @@ static void read_legacy_values_(LegacyValue* values, size_t count) {
     nvs_close(handle);
 }
 
-
-void serial_flush_() {
-    String k = ProjectUtils.console().readString();
-}
 
 float length_(Matrix<3> &vector) {
     return std::sqrt(vector(0) * vector(0)
@@ -138,14 +137,10 @@ void calibrate_device() {
 
     display_manager_print("Kalibrierung im Gehaeuse...");
 
-    while(!ProjectUtils.console().available()) {}   // wait for any user input
-    delay(50); // wait a bit for transfer of all serial data
-    uint8_t rx_available_bytes = ProjectUtils.console().available();
-    char rx_user_input[50];
-    ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-    serial_flush_();
+    char rx_user_input[64];
+    ui_wait_input(rx_user_input, sizeof(rx_user_input));   // wait for any user input
     // extract first word
-    char* rx_command_key = strtok(rx_user_input, " \n");
+    char* rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
     //handle null pointer exception
     if (rx_command_key != nullptr) {
         if (!strcmp(rx_command_key, "abbruch")) {
@@ -161,13 +156,9 @@ void calibrate_device() {
     ProjectUtils.console().println("Kippen Sie das Gehäuse 90° zu sich, die Anzeige zeigt nach vorn und liegt gerade.");
     ProjectUtils.console().println("Bestätigen Sie mit beliebiger Konsoleneingabe. Abbrechen mit 'abbruch'.");
 
-    while(!ProjectUtils.console().available()) {}   // wait for any user input
-    delay(50); // wait a bit for transfer of all serial data
-    rx_available_bytes = ProjectUtils.console().available();
-    ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-    serial_flush_();
+    ui_wait_input(rx_user_input, sizeof(rx_user_input));   // wait for any user input
     // extract first word
-    rx_command_key = strtok(rx_user_input, " \n");
+    rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
     //handle null pointer exception
     if (rx_command_key != nullptr) {
         if (!strcmp(rx_command_key, "abbruch")) {
@@ -195,26 +186,22 @@ void calibrate_device() {
     ProjectUtils.console().println("Kalibrierung der Sensorlage im Gehäuse abgeschlossen. Soll die Kalibrierung gespeichert werden? 'ja', 'nein'");
 
     while (true) {
-        while(!ProjectUtils.console().available()) {}   // wait for any user input
-        delay(50); // wait a bit for transfer of all serial data
-        rx_available_bytes = ProjectUtils.console().available();
-        ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-        serial_flush_();
+        ui_wait_input(rx_user_input, sizeof(rx_user_input));   // wait for any user input
 
         // extract first word
-        char* rx_command_key = strtok(rx_user_input, " \n");
+        char* rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
         //handle null pointer exception
         if (rx_command_key == nullptr) {
             ProjectUtils.console().println("Optionen sind 'ja' oder 'nein'.");
             continue;
         }
 
-        if (!strcmp(rx_user_input, "nein")) {
+        if (!strcmp(rx_command_key, "nein")) {
             ProjectUtils.console().println("Abgeschlossen.");
             return;
         }
 
-        else if (!strcmp(rx_user_input, "ja")) {
+        else if (!strcmp(rx_command_key, "ja")) {
             // save rot mat to filesystem
             if (config_data.save("rot_mat_1_0") == ESP_OK && config_data.save("calib_device") == ESP_OK)
                 ProjectUtils.console().println("Abgeschlossen. Kalibrierung wurde gespeichert.");
@@ -244,14 +231,10 @@ void calibrate_ship() {
 
     display_manager_print("Kalibrierung im Schiff...");
 
-    while(!ProjectUtils.console().available()) {}   // wait for any user input
-    delay(50); // wait a bit for transfer of all serial data
-    uint8_t rx_available_bytes = ProjectUtils.console().available();
-    char rx_user_input[50];
-    ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-    serial_flush_();
+    char rx_user_input[64];
+    ui_wait_input(rx_user_input, sizeof(rx_user_input));   // wait for any user input
     // extract first word
-    char* rx_command_key = strtok(rx_user_input, " \n");
+    char* rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
     //handle null pointer exception
     if (rx_command_key != nullptr) {
         if (!strcmp(rx_command_key, "abbruch")) {
@@ -281,26 +264,22 @@ void calibrate_ship() {
     ProjectUtils.console().println("Kalibrierung der Gehäuselage im Schiff abgeschlossen. Soll die Kalibrierung gespeichert werden? 'ja', 'nein'");
 
     while (true) {
-        while(!ProjectUtils.console().available()) {}   // wait for any user input
-        delay(50); // wait a bit for transfer of all serial data
-        rx_available_bytes = ProjectUtils.console().available();
-        ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
-        serial_flush_();
+        ui_wait_input(rx_user_input, sizeof(rx_user_input));   // wait for any user input
 
         // extract first word
-        char* rx_command_key = strtok(rx_user_input, " \n");
+        char* rx_command_key = strtok(rx_user_input, UI_DELIMITERS);
         //handle null pointer exception
         if (rx_command_key == nullptr) {
             ProjectUtils.console().println("Optionen sind 'ja' oder 'nein'.");
             continue;
         }
 
-        if (!strcmp(rx_user_input, "nein")) {
+        if (!strcmp(rx_command_key, "nein")) {
             ProjectUtils.console().println("Abgeschlossen.");
             return;
         }
 
-        else if (!strcmp(rx_user_input, "ja")) {
+        else if (!strcmp(rx_command_key, "ja")) {
             // save rot mat to filesystem
             if (config_data.save("rot_mat_2_1") == ESP_OK && config_data.save("calib_ship") == ESP_OK)
                 ProjectUtils.console().println("Abgeschlossen. Kalibrierung wurde gespeichert.");
@@ -341,9 +320,15 @@ void calculate_tiltangle_x_y(Matrix<3> data_vector, float* return_buffer) {
     new_angles[1] = -atan2( -1 * c_3_1, sqrt(c_3_2 * c_3_2 + c_3_3 * c_3_3)) * 180 / PI;
 
 
-    // little check for when there is nan reported. reinit IMU then
+    // no valid sensor data (sensor missing or failing): keep the last known values and try to
+    // restart the sensor every few seconds, logging only then instead of on every cycle
+    static uint32_t time_last_reinit = 0;
     if(isnan(new_angles[0]) or isnan(new_angles[1])) {
-        ProjectUtils.log().error("NaN!");
+        if (millis() - time_last_reinit > LINALG_CORE_REINIT_INTERVAL_MS) {
+            time_last_reinit = millis();
+            ProjectUtils.log().error("Keine gültigen Sensordaten, starte Sensor neu.");
+            device_manager_init_imu(0);
+        }
         // we take the last known values
         new_angles[0] = return_buffer[0];
         new_angles[1] = return_buffer[1];
@@ -353,11 +338,10 @@ void calculate_tiltangle_x_y(Matrix<3> data_vector, float* return_buffer) {
 }
 
 int get_calibration_state() {
-    if (config_data.getBool("calib_device")) {
-        if (config_data.getBool("calib_ship"))
-            return 2;
+    if (!config_data.getBool("calib_device"))
+        return 2;
+    if (!config_data.getBool("calib_ship"))
         return 1;
-    }
     return 0;
 }
 

@@ -14,6 +14,12 @@
 
 
 /* Changelog:
+ * - 2.1.1 bugfixes
+        - commands without their argument no longer crash the device
+        - commands work with CRLF line endings (PlatformIO monitor)
+        - inverted calibration check in the serial stream
+        - display no longer reads past its image buffer; no 1 s freeze after every command
+        - input validation for filter strength, thresholds and matrices
  * - 2.1.0 updated ProjectUtils-esp32 to v2.4.0
         - web pages (settings, update, console, device info) embedded in the firmware, no SPIFFS image
         - web console moved from /webserial to /console
@@ -95,14 +101,14 @@ void loop() {
 
             case 2:
                 if (get_calibration_state() == 2) {
-                    ProjectUtils.console().println("Nicht möglich. Schiffskoordinatensystem nicht kalibriert.");
-                    put_state_mode(1);
+                    ProjectUtils.console().println("Nicht möglich. Gehäusekoordinatensystem nicht kalibriert.");
+                    put_state_mode(0);
                     delay(2000);
                     break;
                 }
                 else if (get_calibration_state() == 1){
-                    ProjectUtils.console().println("Nicht möglich. Gehäusekoordinatensystem nicht kalibriert.");
-                    put_state_mode(0);
+                    ProjectUtils.console().println("Nicht möglich. Schiffskoordinatensystem nicht kalibriert.");
+                    put_state_mode(1);
                     delay(2000);
                     break;
                 }

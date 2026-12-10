@@ -15,8 +15,22 @@ TFT_eSPI tft = TFT_eSPI();  // Invoke custom library
 TFT_eSprite sprite_total = TFT_eSprite(&tft); // Sprite object for needle
 TFT_eSprite sprite_monitor = TFT_eSprite(&tft);
 
+// The ILI9331 driver skips updating the window's start and end rows/columns when x or y equal the
+// previous call, so a 240x240 window drawn after a full-screen one keeps 320 rows and the image
+// scrolls. Forget the previous window so every call sets it completely.
+class ILI9331_FullWindow : public Arduino_ILI9331 {
+public:
+    using Arduino_ILI9331::Arduino_ILI9331;
+
+    void writeAddrWindow(int16_t x, int16_t y, uint16_t w, uint16_t h) override {
+        _currentX = _currentY = -1;
+        _currentW = _currentH = 0;
+        Arduino_ILI9331::writeAddrWindow(x, y, w, h);
+    }
+};
+
 Arduino_DataBus *bus = new Arduino_ESP32PAR8(15, 33, 4, 2, 12, 13, 26, 25, 17, 16, 27, 14);
-Arduino_GFX *gfx = new Arduino_ILI9331(bus, 32);
+Arduino_GFX *gfx = new ILI9331_FullWindow(bus, 32);
 
 uint32_t color_angle_x = WHITE;
 uint32_t color_angle_y = WHITE;
@@ -210,6 +224,8 @@ void display_manager_print(const char c[]) {
                                         4);
     }
 
+    free(input);
+
     sprite_monitor.drawRoundRect(0, 0, ART_PRINT_TEXTFIELD_WIDTH, ART_PRINT_TEXTFIELD_HEIGHT, 5, WHITE);
 
     // update display at least once to display print
@@ -231,6 +247,7 @@ void display_manager_update() {
     }
 
     // execute and display the sprite on screen my calling the driver and passing the sprite data pointer
-    gfx->draw8bitRGBBitmap(0, 0, (uint8_t*) sprite_total.getPointer(), 240, 320);
+    gfx->draw8bitRGBBitmap(0, 0, (uint8_t*) sprite_total.getPointer(),
+                           DISPLAY_MANAGER_DISPLAY_SIZE, DISPLAY_MANAGER_DISPLAY_SIZE);
 }
 
