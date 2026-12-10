@@ -1,9 +1,9 @@
 //
-// Web page for the guided calibration: housing first, then the ship.
+// Page for the guided calibration (/kalibrierung): housing first, then the ship.
+// Declared with the library's page elements; callbacks and getters run from loop().
 //
 
 #include <Arduino.h>
-#include <ArduinoJson.h>
 #include <ProjectUtils.h>
 
 #include "calibration_page.h"
@@ -12,238 +12,101 @@
 
 namespace {
 
-const char kCalibrationHtml[] = R"HTML(<!DOCTYPE html>
-<html lang="de">
-<head>
-  <meta charset="UTF-8">
-  <title>Kalibrierung</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/pu/app.css">
-  <script src="/pu/app.js"></script>
-  <style>
-    .wizard { display: flex; flex-direction: column; gap: 14px; }
-    .wizard h2 { margin: 0; font-size: 18px; }
-    .wizard .progress { display: flex; gap: 6px; }
-    .wizard .progress i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
-    .wizard .progress i.done { background: var(--accent); }
-    .wizard p { margin: 0; line-height: 1.5; }
-    .wizard .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
-    .result { margin: 0 4px; }
-    .result.bad { color: var(--bad); }
-  </style>
-</head>
-<body>
-<h1>Kalibrierung</h1>
-<p class="lede">Zuerst die Lage des Sensors im Gehäuse, danach die Einbaulage im Schiff.</p>
-<div class="content">
-  <div class="tiles">
-    <div class="tile"><span class="label">Gehäuse</span><div class="lamp" id="lampDevice">-</div></div>
-    <div class="tile"><span class="label">Schiff</span><div class="lamp" id="lampShip">-</div></div>
-    <div class="tile"><span class="label">Bug / Heck (X)</span><strong id="angleX">-</strong>
-      <span class="muted frame"></span></div>
-    <div class="tile"><span class="label">Backbord / Steuerbord (Y)</span><strong id="angleY">-</strong>
-      <span class="muted frame"></span></div>
-  </div>
+const char* const kFrames[] = {"Sensor", "Gehäuse", "Schiff"};
 
-  <div class="card wizard" id="wizard" hidden>
-    <div class="progress" id="progress"></div>
-    <h2 id="wizardTitle"></h2>
-    <p id="wizardText"></p>
-    <div class="buttons" id="wizardButtons"></div>
-  </div>
-
-  <p class="result" id="result" hidden></p>
-
-  <div class="group" id="steps">
-    <p class="eyebrow">Schritte</p>
-    <div class="panel">
-      <div class="row">
-        <span class="label">1. Gehäuse<small>Lage des Sensors im Gehäuse. Das Gehäuse wird dazu nacheinander in
-          zwei Lagen auf einen ebenen Tisch gestellt. Setzt eine vorhandene Schiffskalibrierung zurück.</small></span>
-        <button type="button" class="primary" id="startDevice">Starten</button>
-      </div>
-      <div class="row">
-        <span class="label">2. Schiff<small id="shipHint">Einbaulage im Schiff. Das Gerät ist fest eingebaut, möglichst
-          genau Richtung Bug ausgerichtet, und das Schiff liegt ruhig.</small></span>
-        <button type="button" class="primary" id="startShip">Starten</button>
-      </div>
-    </div>
-  </div>
-</div>
-<script>
-const FRAMES = ["Sensor", "Gehäuse", "Schiff"];
-const STEPS = {
-  device1: { title: "Gehäuse – Lage 1 von 2", done: 0, total: 2,
-    text: "Stellen Sie das Gehäuse hochkant auf einen ebenen Tisch, die Anzeige zeigt nach oben. " +
-          "Halten Sie es ruhig und tippen Sie auf „Messen“." },
-  device2: { title: "Gehäuse – Lage 2 von 2", done: 1, total: 2,
-    text: "Kippen Sie das Gehäuse um 90° zu sich hin: die Anzeige zeigt nach vorn, das Gehäuse liegt gerade. " +
-          "Halten Sie es ruhig und tippen Sie auf „Messen“." },
-  ship: { title: "Schiff", done: 0, total: 1,
-    text: "Das Gerät ist fest eingebaut und möglichst genau Richtung Bug ausgerichtet; eine Schräglage des Gehäuses " +
-          "wird korrigiert. Das Schiff liegt ruhig. Tippen Sie auf „Messen“." },
-  confirm: { done: 1, total: 1,
-    text: "Die neue Kalibrierung ist aktiv, aber noch nicht gespeichert. Die Anzeige zeigt jetzt das " +
-          "Koordinatensystem „{frame}“. Prüfen Sie die Neigungswerte und speichern Sie, oder verwerfen Sie die " +
-          "Kalibrierung, um zur vorherigen zurückzukehren." },
-};
-const $ = (id) => document.getElementById(id);
-let busy = false;   // an action was sent and the device has not answered with a new step yet
-let lastStep = "";
-let shownWizard = ""; // what the wizard card shows; rebuilt only when this changes, so clicks are not lost
-
-function lamp(element, on) {
-  element.className = "lamp" + (on ? " on" : "");
-  element.textContent = on ? "Kalibriert" : "Nicht kalibriert";
+bool running() {
+    const CalibrationStep step = calibration_step();
+    return step != CalibrationStep::Idle && step != CalibrationStep::Console;
 }
 
-function act(action) {
-  busy = true;
-  render(window.lastState);
-  pu.post("/api/calibration", { action })
-    .then(() => setTimeout(refresh, 300))
-    .catch((error) => { busy = false; pu.toast(error.message, true); refresh(); });
+bool measuring() {
+    const CalibrationStep step = calibration_step();
+    return step == CalibrationStep::DevicePosition1 || step == CalibrationStep::DevicePosition2 ||
+           step == CalibrationStep::ShipPosition;
 }
 
-function button(label, action, className) {
-  return pu.el("button", { type: "button", className: className || "", disabled: busy,
-                           onclick: () => act(action) }, label);
+bool device_calibrated() {
+    return config_data.getBool("calib_device");
 }
 
-function render(state) {
-  if (!state) return;
-  lamp($("lampDevice"), state.device);
-  lamp($("lampShip"), state.ship);
-  $("angleX").textContent = state.angles[0].toFixed(2) + "°";
-  $("angleY").textContent = state.angles[1].toFixed(2) + "°";
-  document.querySelectorAll(".frame").forEach((e) => { e.textContent = "System " + FRAMES[state.mode]; });
-
-  const running = state.step !== "idle" && state.step !== "console";
-  $("startDevice").disabled = running || state.step === "console";
-  $("startShip").disabled = running || state.step === "console" || !state.device;
-  $("startDevice").textContent = state.device ? "Neu kalibrieren" : "Starten";
-  $("startShip").textContent = state.ship ? "Neu kalibrieren" : "Starten";
-
-  const wizard = $("wizard");
-  wizard.hidden = !running && state.step !== "console";
-  const wizardKey = [state.step, state.calibrating, state.mode, busy].join("|");
-  if (wizardKey === shownWizard) {
-    // unchanged: keep the buttons
-  } else if (state.step === "console") {
-    $("progress").replaceChildren();
-    $("wizardTitle").textContent = "Kalibrierung über die serielle Konsole";
-    $("wizardText").textContent = "Solange sie läuft, ist hier keine Kalibrierung möglich.";
-    $("wizardButtons").replaceChildren();
-  } else if (running) {
-    const step = STEPS[state.step];
-    const kind = state.calibrating === "ship" ? "Schiff" : "Gehäuse";
-    $("progress").replaceChildren(...Array.from({ length: step.total },
-      (_, i) => pu.el("i", { className: i < step.done || state.step === "confirm" ? "done" : "" })));
-    $("wizardTitle").textContent = step.title || kind + " – prüfen und speichern";
-    $("wizardText").textContent = step.text.replace("{frame}", FRAMES[state.mode]);
-    $("wizardButtons").replaceChildren(...(state.step === "confirm"
-      ? [button("Speichern", "save", "primary"), button("Verwerfen", "cancel", "red")]
-      : [button(busy ? "Messe …" : "Messen", "measure", "primary"), button("Abbrechen", "cancel", "red")]));
-  }
-  shownWizard = wizardKey;
-
-  const result = $("result");
-  result.hidden = running || !state.message;
-  result.textContent = state.message;
-  result.className = "result" + (state.message.startsWith("Fehl") ? " bad" : "");
+bool ship_calibrated() {
+    return config_data.getBool("calib_ship");
 }
 
-function refresh() {
-  pu.get("/api/calibration").then((state) => {
-    if (state.step !== lastStep) busy = false;
-    lastStep = state.step;
-    window.lastState = state;
-    render(state);
-  }).catch(() => {});
+String frame_name() {
+    const int mode = config_data.getInt("state_mode");
+    return mode >= 0 && mode <= 2 ? kFrames[mode] : "?";
 }
 
-$("startDevice").onclick = () => act("startDevice");
-$("startShip").onclick = () => act("startShip");
-refresh();
-setInterval(refresh, 700);
-</script>
-</body>
-</html>)HTML";
-
-const char* stepName(CalibrationStep step) {
-    switch (step) {
-        case CalibrationStep::DevicePosition1: return "device1";
-        case CalibrationStep::DevicePosition2: return "device2";
-        case CalibrationStep::ShipPosition: return "ship";
-        case CalibrationStep::Confirm: return "confirm";
-        case CalibrationStep::Console: return "console";
-        default: return "idle";
+String instruction() {
+    switch (calibration_step()) {
+        case CalibrationStep::DevicePosition1:
+            return "Gehäuse – Lage 1 von 2\n"
+                   "Stellen Sie das Gehäuse hochkant auf einen ebenen Tisch, die Anzeige zeigt nach oben. "
+                   "Halten Sie es ruhig und tippen Sie auf „Messen“.";
+        case CalibrationStep::DevicePosition2:
+            return "Gehäuse – Lage 2 von 2\n"
+                   "Kippen Sie das Gehäuse um 90° zu sich hin: die Anzeige zeigt nach vorn, das Gehäuse "
+                   "liegt gerade. Halten Sie es ruhig und tippen Sie auf „Messen“.";
+        case CalibrationStep::ShipPosition:
+            return "Schiff\n"
+                   "Das Gerät ist fest eingebaut und möglichst genau Richtung Bug ausgerichtet; eine Schräglage "
+                   "des Gehäuses wird korrigiert. Das Schiff liegt ruhig. Tippen Sie auf „Messen“.";
+        case CalibrationStep::Confirm:
+            return String(calibration_is_ship() ? "Schiff" : "Gehäuse") + " – prüfen und speichern\n" +
+                   "Die neue Kalibrierung ist aktiv, aber noch nicht gespeichert. Die Anzeige zeigt jetzt das "
+                   "Koordinatensystem „" + frame_name() + "“. Prüfen Sie die Neigungswerte und speichern Sie, "
+                   "oder verwerfen Sie die Kalibrierung, um zur vorherigen zurückzukehren.";
+        default:
+            return "";
     }
-}
-
-bool parseAction(const String& name, CalibrationAction& action) {
-    struct { const char* name; CalibrationAction action; } const actions[] = {
-        {"startDevice", CalibrationAction::StartDevice}, {"startShip", CalibrationAction::StartShip},
-        {"measure", CalibrationAction::Measure},         {"save", CalibrationAction::Save},
-        {"cancel", CalibrationAction::Cancel},
-    };
-    for (const auto& entry : actions) {
-        if (name == entry.name) {
-            action = entry.action;
-            return true;
-        }
-    }
-    return false;
-}
-
-void sendResult(AsyncWebServerRequest* request, int code, const String& message) {
-    JsonDocument doc;
-    doc["ok"] = code < 300;
-    doc["message"] = message;
-    String body;
-    serializeJson(doc, body);
-    request->send(code, "application/json", body);
 }
 
 } // namespace
 
 void calibration_page_init() {
-    ProjectUtils.web().addPage("/kalibrierung", "Kalibrierung", kCalibrationHtml);
+    pu::Page& page = ProjectUtils.web().page("/kalibrierung", "Kalibrierung");
 
-    ProjectUtils.server().on("/api/calibration", HTTP_GET, [](AsyncWebServerRequest* request) {
-        if (!ProjectUtils.web().authorize(request))
-            return;
-        const CalibrationStatus status = calibration_status();
-        JsonDocument doc;
-        doc["step"] = stepName(status.step);
-        doc["calibrating"] = status.ship ? "ship" : "device";
-        doc["message"] = status.message;
-        doc["device"] = config_data.getBool("calib_device");
-        doc["ship"] = config_data.getBool("calib_ship");
-        doc["mode"] = config_data.getInt("state_mode");
-        JsonArray angles = doc["angles"].to<JsonArray>();
-        angles.add(angles_x_y[0]);
-        angles.add(angles_x_y[1]);
-        String body;
-        serializeJson(doc, body);
-        request->send(200, "application/json", body);
+    page.section("Status");
+    page.indicator("Gehäuse kalibriert", device_calibrated).color(pu::Color::Green);
+    page.indicator("Schiff kalibriert", ship_calibrated).color(pu::Color::Green);
+    page.value("Bug / Heck (X)", []() { return angles_x_y[0]; }).unit("°").decimals(2);
+    page.value("Backbord / Steuerbord (Y)", []() { return angles_x_y[1]; }).unit("°").decimals(2);
+    page.value("Koordinatensystem", frame_name);
+
+    page.section("Kalibrierung läuft").visibleWhen(running);
+    page.note(instruction);
+    page.button("Messen", calibration_measure).visibleWhen(measuring);
+    page.button("Abbrechen", calibration_cancel).color(pu::Color::Red).visibleWhen(measuring);
+    page.button("Speichern", calibration_save).visibleWhen([]() {
+        return calibration_step() == CalibrationStep::Confirm;
+    });
+    page.button("Verwerfen", calibration_cancel).color(pu::Color::Red).visibleWhen([]() {
+        return calibration_step() == CalibrationStep::Confirm;
     });
 
-    ProjectUtils.server().on("/api/calibration", HTTP_POST, [](AsyncWebServerRequest* request) {
-        if (!ProjectUtils.web().authorize(request))
-            return;
-        CalibrationAction action;
-        if (!request->hasParam("action", true) || !parseAction(request->getParam("action", true)->value(), action)) {
-            sendResult(request, 400, "Unbekannte Aktion.");
-            return;
-        }
-        const String refusal = calibration_check(action);
-        if (!refusal.isEmpty()) {
-            sendResult(request, 409, refusal);
-            return;
-        }
-        calibration_request(action);
-        sendResult(request, 202, "ok");
+    page.section("Kalibrierung über die Konsole").visibleWhen([]() {
+        return calibration_step() == CalibrationStep::Console;
     });
+    page.note("Solange sie läuft, ist hier keine Kalibrierung möglich.");
+
+    // Steps: usable only while no calibration runs
+    page.section("Schritte").enabledWhen([]() { return calibration_step() == CalibrationStep::Idle; });
+    page.note([]() { return calibration_message(); }).visibleWhen([]() {
+        return !calibration_message().isEmpty();
+    });
+    page.note("1. Gehäuse\n"
+              "Lage des Sensors im Gehäuse. Das Gehäuse wird dazu nacheinander in zwei Lagen auf einen ebenen "
+              "Tisch gestellt. Setzt eine vorhandene Schiffskalibrierung zurück.");
+    page.button("Gehäuse kalibrieren", []() { calibration_start(false); }).visibleWhen([]() {
+        return !device_calibrated();
+    });
+    page.button("Gehäuse neu kalibrieren", []() { calibration_start(false); }).visibleWhen(device_calibrated);
+    page.note("2. Schiff\n"
+              "Einbaulage im Schiff. Das Gerät ist fest eingebaut, möglichst genau Richtung Bug ausgerichtet, "
+              "und das Schiff liegt ruhig. Erst nach dem Gehäuse möglich.");
+    page.button("Schiff kalibrieren", []() { calibration_start(true); })
+        .visibleWhen([]() { return !ship_calibrated(); })
+        .enabledWhen(device_calibrated);
+    page.button("Schiff neu kalibrieren", []() { calibration_start(true); }).visibleWhen(ship_calibrated);
 }

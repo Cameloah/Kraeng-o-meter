@@ -107,7 +107,6 @@ void loop() {
 
     ui_serial_comm_handler();
     ProjectUtils.loop();
-    calibration_loop();
 
     // WiFi connected later than during start-up (or again after a loss): show the new address
     static bool wifi_connected = ProjectUtils.wifi().isConnected();

@@ -1,5 +1,5 @@
 #pragma once
 
-/// \brief adds the calibration page (/kalibrierung) and its JSON API (/api/calibration);
+/// \brief adds the calibration page (/kalibrierung);
 ///        call after ProjectUtils.begin()
 void calibration_page_init();
