@@ -89,6 +89,7 @@ void setup() {
     config.githubRepo = GITHUB_REPO;
     config.githubFirmwareAsset = GITHUB_FW_BIN;
     ProjectUtils.begin(config);
+    ui_web_init();
     
 
     ui_info();  // firmware, network and log on the console

@@ -442,6 +442,55 @@ void ui_debug() {
 
 
 
+/// one bound of a threshold pair: key "th_angle_x" or "th_angle_y", index 0 (lower) or 1 (upper)
+static double get_threshold_bound_(const char* key, int index) {
+    float threshold[2];
+    get_threshold(key, threshold);
+    return threshold[index];
+}
+
+static void set_threshold_bound_(const char* key, int index, double value) {
+    float threshold[2];
+    get_threshold(key, threshold);
+    threshold[index] = (float) value;
+    esp_err_t retval = config_data.setBlob(key, (uint8_t*) threshold, sizeof(threshold));
+    if (retval != ESP_OK)
+        ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+}
+
+void ui_web_init() {
+    pu::Page& home = ProjectUtils.web().home("Kraeng-o-Meter");
+
+    home.section("Neigung");
+    home.value("Bug / Heck (X)", []() { return angles_x_y[0]; }).unit("°").decimals(2);
+    home.value("Backbord / Steuerbord (Y)", []() { return angles_x_y[1]; }).unit("°").decimals(2);
+    home.indicator("Alarm Bug / Heck", []() { return flag_threshold_violation_angle_x; }).color(pu::Color::Red);
+    home.indicator("Alarm Backbord / Steuerbord", []() { return flag_threshold_violation_angle_y; })
+            .color(pu::Color::Red);
+    home.value("Kalibrierung", []() -> String {
+        switch (get_calibration_state()) {
+            case 0: return "Gehäuse und Schiff";
+            case 1: return "nur Gehäuse";
+            default: return "nicht kalibriert";
+        }
+    });
+
+    home.section("Schwellwerte");
+    home.number("Bug", []() { return get_threshold_bound_("th_angle_x", 0); },
+                [](double v) { set_threshold_bound_("th_angle_x", 0, v); }).unit("°").min(-45).max(45).step(0.1);
+    home.number("Heck", []() { return get_threshold_bound_("th_angle_x", 1); },
+                [](double v) { set_threshold_bound_("th_angle_x", 1, v); }).unit("°").min(-45).max(45).step(0.1);
+    home.number("Backbord", []() { return get_threshold_bound_("th_angle_y", 0); },
+                [](double v) { set_threshold_bound_("th_angle_y", 0, v); }).unit("°").min(-45).max(45).step(0.1);
+    home.number("Steuerbord", []() { return get_threshold_bound_("th_angle_y", 1); },
+                [](double v) { set_threshold_bound_("th_angle_y", 1, v); }).unit("°").min(-45).max(45).step(0.1);
+
+    home.section("Einstellungen");
+    home.select(config_data, "state_mode", "Koordinatensystem", {"Sensor", "Gehäuse", "Schiff"});
+    home.number(config_data, "filter_factor", "Filterhärte").min(0.05).max(FREQ_LOOP_CYCLE_HZ).step(0.05);
+    home.toggle(config_data, "ext_warning", "Externes Warnsignal");
+}
+
 void ui_serial_comm_handler() {
     // listen for user input
     if (ProjectUtils.console().available() > 0) {

@@ -26,6 +26,9 @@ size_t ui_read_input(char* buffer, size_t capacity);
 /// \return number of characters read
 size_t ui_wait_input(char* buffer, size_t capacity);
 
+/// \brief declares the web dashboard (home page) with live angles and settings; call after ProjectUtils.begin()
+void ui_web_init();
+
 /// \brief writes out info such as firmware version
 String ui_info();
 
