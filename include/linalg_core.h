@@ -4,11 +4,17 @@
 #pragma once
 
 #include "BasicLinearAlgebra.h"
-#include "memory_module.h"
+#include <ProjectUtils.h>
 
 using namespace BLA;
 
-extern MemoryModule config_data;
+extern pu::Settings config_data;
+
+/// \brief reads a rotation matrix ("rot_mat_1_0" or "rot_mat_2_1") from the config data
+Matrix<3, 3> get_rot_mat(const char* key);
+
+/// \brief reads a threshold pair ("th_angle_x" or "th_angle_y") from the config data
+void get_threshold(const char* key, float out[2]);
 
 /// \brief sets up rot matrices as identity matrices
 void linalg_core_init();

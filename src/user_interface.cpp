@@ -4,15 +4,14 @@
 
 
 #include "Arduino.h"
+#include <WiFi.h>
 
 #include "user_interface.h"
 #include "version.h"
 #include "device_manager.h"
+#include <ProjectUtils.h>
 #include "linalg_core.h"
 
-#include "github_update.h"
-#include "ram_log.h"
-#include "network_manager.h"
 
 bool enable_serial_stream = false;
 bool enable_serial_verbose = false;
@@ -38,7 +37,7 @@ void ui_config() {
     char* sub_key = strtok(nullptr, " \n");
 
     if (sub_key == nullptr) {
-        DualSerial << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
+        ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
             "konfiguriere -r [Koordinatensystem] --auto         - Kalibrieren des Koordinatensystems. '1' für Gehäusekalibrierung und '2' für Schiffskalibrierung\n" <<
             "                                    [matrix]       - Manuelles eingeben der Rotationsmatrizen im Format [[x,x,x],[x,x,x],[x,x,x]]\n" <<
             "             -s ['b' 'h' 'bb' oder 'stb'] [Wert]   - Setzen des eingegebenen Werts als Neigungswinkel-Schwellwert für Bug,\n" <<
@@ -65,7 +64,7 @@ void ui_config() {
         sub_key = strtok(nullptr, " \n");
         if(sub_key == nullptr)
         {
-            DualSerial.println("\nEs muss ein Wert übergeben werden.");
+            ProjectUtils.console().println("\nEs muss ein Wert übergeben werden.");
             return;
         }
 
@@ -79,7 +78,7 @@ void ui_config() {
                     calibrate_ship();
                     break;
                 default:
-                    DualSerial.println(
+                    ProjectUtils.console().println(
                             "\nUnbekannter Modus. Kalibrierungsmodi sind '1' für Gehäusekalibrierung und '2' für Schiffskalibrierung.");
             }
             return;
@@ -90,7 +89,7 @@ void ui_config() {
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j) {
                 if(input_rotmat == nullptr) {
-                    DualSerial.println("Unzulässige Werte");
+                    ProjectUtils.console().println("Unzulässige Werte");
                     return;
                 }
                 if (index_rotmat == 1)
@@ -104,16 +103,16 @@ void ui_config() {
         esp_err_t retval;
 
         if (index_rotmat == 1) {
-            retval = config_data.set("rot_mat_1_0", (uint8_t*) rot_mat, true);
+            retval = config_data.setBlob("rot_mat_1_0", (uint8_t*) rot_mat, sizeof(rot_mat));
         } else {
-            retval = config_data.set("rot_mat_2_1", (uint8_t*) rot_mat, true);
+            retval = config_data.setBlob("rot_mat_2_1", (uint8_t*) rot_mat, sizeof(rot_mat));
         }
 
         if (retval == ESP_OK)
-            DualSerial << "Rotationsmatrix gespeichert.\n";
+            ProjectUtils.console() << "Rotationsmatrix gespeichert.\n";
         else {
-            ram_log_notify(RAM_LOG_ERROR_MEMORY, (uint32_t) retval);
-            DualSerial << "Fehler beim Speichern.\n";
+            ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+            ProjectUtils.console() << "Fehler beim Speichern.\n";
         }
     }
 
@@ -125,7 +124,7 @@ void ui_config() {
 
         if(sub_key == nullptr)
         {
-            DualSerial.println("\nEs muss ein Wert übergeben werden.");
+            ProjectUtils.console().println("\nEs muss ein Wert übergeben werden.");
             return;
         }
 
@@ -139,8 +138,10 @@ void ui_config() {
             else user_input = angles_x_y[1];
         }
 
-        float* threshold_angle_x = static_cast<float*>(config_data.get("th_angle_x"));
-        float* threshold_angle_y = static_cast<float*>(config_data.get("th_angle_y"));
+        float threshold_angle_x[2];
+        get_threshold("th_angle_x", threshold_angle_x);
+        float threshold_angle_y[2];
+        get_threshold("th_angle_y", threshold_angle_y);
 
         if(!strcmp(axis_key, "b"))
             threshold_angle_x[0] = user_input;
@@ -155,7 +156,7 @@ void ui_config() {
             threshold_angle_y[1] = user_input;
 
         else {
-            DualSerial << "\nUngültiger Richtungsparameter. Der Syntax ist:\n" <<
+            ProjectUtils.console() << "\nUngültiger Richtungsparameter. Der Syntax ist:\n" <<
                    "konfiguriere -s ['b' 'h' 'bb' oder 'stb'] [Wert]   - Setzen des eingegebenen Werts als Neigungswinkel-Schwellwert für Bug,\n" <<
                    "                                                     Heck, Backbord oder Steuerbord des Schiffes\n" <<
                    "                                          --auto   - speichere aktuellen Neigungswinkel als Schwellwert für Bug, Heck\n" <<
@@ -163,19 +164,19 @@ void ui_config() {
             return;
         }
 
-        DualSerial << "Neigungswinkel-Schwellwert für '" << axis_key << "' auf " << user_input << " gesetzt.\n";
+        ProjectUtils.console() << "Neigungswinkel-Schwellwert für '" << axis_key << "' auf " << user_input << " gesetzt.\n";
 
-        esp_err_t retval = config_data.save("th_angle_x");
+        esp_err_t retval = config_data.setBlob("th_angle_x", (uint8_t*) threshold_angle_x, sizeof(threshold_angle_x));
         if (retval != ESP_OK) {
-            ram_log_notify(RAM_LOG_ERROR_MEMORY, (uint32_t) retval);
-            DualSerial << "Fehler beim Speichern.\n";
+            ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+            ProjectUtils.console() << "Fehler beim Speichern.\n";
             return;
         }
 
-        retval = config_data.save("th_angle_y");
+        retval = config_data.setBlob("th_angle_y", (uint8_t*) threshold_angle_y, sizeof(threshold_angle_y));
         if (retval != ESP_OK) {
-            ram_log_notify(RAM_LOG_ERROR_MEMORY, (uint32_t) retval);
-            DualSerial << "Fehler beim Speichern.\n";
+            ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+            ProjectUtils.console() << "Fehler beim Speichern.\n";
             return;
         }
     }
@@ -187,24 +188,24 @@ void ui_config() {
 
         switch (user_input) {
             case 1:
-                config_data.set("ext_warning", true);
-                DualSerial << "Externes Warnsignal eingeschaltet.\n";
+                config_data.set("ext_warning", true, false);
+                ProjectUtils.console() << "Externes Warnsignal eingeschaltet.\n";
                 break;
 
             case 0:
-                config_data.set("ext_warning", false);
-                DualSerial << "Externes Warnsignal ausgeschaltet.\n";
+                config_data.set("ext_warning", false, false);
+                ProjectUtils.console() << "Externes Warnsignal ausgeschaltet.\n";
                 break;
 
             default:
-                DualSerial.println("Ungültiger Parameter. Wert '1' oder '0' zum Einschalten bzw. Ausschalten.");
+                ProjectUtils.console().println("Ungültiger Parameter. Wert '1' oder '0' zum Einschalten bzw. Ausschalten.");
                 return;
         }
         // save user data
         esp_err_t retval = config_data.save("ext_warning");
         if (retval != ESP_OK) {
-            ram_log_notify(RAM_LOG_ERROR_MEMORY, (uint32_t) retval);
-            DualSerial << "Fehler beim Speichern.\n";
+            ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+            ProjectUtils.console() << "Fehler beim Speichern.\n";
             return;
         }
     }
@@ -217,13 +218,13 @@ void ui_config() {
 
         esp_err_t retval = config_data.set("filter_factor", user_input, true);
         if (retval != ESP_OK) {
-            ram_log_notify(RAM_LOG_ERROR_MEMORY, (uint32_t) retval);
-            DualSerial << "Fehler beim Speichern.\n"; 
+            ProjectUtils.log().error("Speicherfehler: 0x%x", retval);
+            ProjectUtils.console() << "Fehler beim Speichern.\n"; 
         }
     }
 
     else {
-        DualSerial << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
+        ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
         "konfiguriere -r [Koordinatensystem] --auto         - Kalibrieren des Koordinatensystems. '1' für Gehäusekalibrierung und '2' für Schiffskalibrierung\n" <<
         "                                    [matrix]       - Manuelles eingeben der Rotationsmatrizen im Format [[x,x,x],[x,x,x],[x,x,x]]\n" <<
         "             -s ['b' 'h' 'bb' oder 'stb'] [Wert]   - Setzen des eingegebenen Werts als Neigungswinkel-Schwellwert für Bug,\n" <<
@@ -244,9 +245,9 @@ void ui_mode() {
     // check if within boundaries
     if (new_mode >= 0 && new_mode <= 2) {
         put_state_mode(new_mode);
-        DualSerial << "Ändere Ausgabemodus auf " << *config_data.getInt("state_mode") << "\n";
+        ProjectUtils.console() << "Ändere Ausgabemodus auf " << config_data.getInt("state_mode") << "\n";
     }
-    else DualSerial.println("\nUnbekannter Ausgabemodus. Modi sind '0' für Sensor-, '1' für Geräte- und '2' für Schiffskoordinatensystem.");
+    else ProjectUtils.console().println("\nUnbekannter Ausgabemodus. Modi sind '0' für Sensor-, '1' für Geräte- und '2' für Schiffskoordinatensystem.");
 }
 
 void ui_stream() {
@@ -254,7 +255,7 @@ void ui_stream() {
     char* sub_key = strtok(nullptr, " \n");
 
     if (sub_key == nullptr) {
-        DualSerial.println("\nFehlender Parameter. Optionen sind '--start' und '--stop'.");
+        ProjectUtils.console().println("\nFehlender Parameter. Optionen sind '--start' und '--stop'.");
         return;
     }
 
@@ -269,7 +270,7 @@ void ui_stream() {
             enable_serial_verbose = true;
 
         else
-            DualSerial.println("Unbekannte Option.");
+            ProjectUtils.console().println("Unbekannte Option.");
     }
 
     else if (!strcmp(sub_key, "--stop")) {
@@ -278,52 +279,55 @@ void ui_stream() {
     }
 
     else
-        DualSerial.println("\nUnbekannter Parameter. Optionen sind '--start' und '--stop'.");
+        ProjectUtils.console().println("\nUnbekannter Parameter. Optionen sind '--start' und '--stop'.");
 }
 
 void ui_memory() {
     char* sub_key = strtok(nullptr, " \n");
 
     if (sub_key == nullptr) {
-        DualSerial << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
+        ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
         "speicher [Option]       - Zugriff auf gespeicherte Einstellungen über '--alles', zurücksetzen ALLER Einstellungen mit '--löschen'\n\n";
         return;
     }
 
     if (!strcmp(sub_key, "--alles")) {
-        DualSerial << "\n";
+        ProjectUtils.console() << "\n";
         String payload;
 
+        float th_x[2], th_y[2];
         switch(config_data.loadAll()) {
             case ESP_ERR_NOT_FOUND:
-                DualSerial.println("Keine Daten gefunden.");
+                ProjectUtils.console().println("Keine Daten gefunden.");
                 break;
 
             case ESP_OK:
+                get_threshold("th_angle_x", th_x);
+                get_threshold("th_angle_y", th_y);
                 payload = "Konfigurationsdaten aus Speicher: \n";
-                payload += "Externes Warnsignal:                     " + String(*config_data.getBool("ext_warning")) + '\n' +
-                "Gehäusesystem kalibriert:                " + String(*config_data.getBool("calib_device")) + '\n' +
-                "Schiffssystem kalibriert:                " + String(*config_data.getBool("calib_ship")) + '\n' +
-                "Schwellwert für Bug und Heck             " + String(static_cast<float*>(config_data.get("th_angle_x"))[0]) + "°, " + String(static_cast<float*>(config_data.get("th_angle_x"))[1]) + "°\n" +
-                "Schwellwert für Backbord und Steuerbord  " + String(static_cast<float*>(config_data.get("th_angle_y"))[0]) + "°, " + String(static_cast<float*>(config_data.get("th_angle_y"))[1]) + "°\n" +
-                "Filterhärte:                             " + String(*config_data.getFloat("filter_factor")) + '\n' +
-                "Ausgabemodus:                            " + String(*config_data.getInt("state_mode")) + '\n' +
-                "Gehäuserotationsmatrix R_1_0:            " + matrixToString(*static_cast<Matrix<3, 3>*>(config_data.get("rot_mat_1_0"))) + '\n' +
-                "Schiffsrotationsmatrix R_2_1:            " + matrixToString(*static_cast<Matrix<3, 3>*>(config_data.get("rot_mat_2_1"))) + '\n';
-                DualSerial.print(payload);
+                payload += "Externes Warnsignal:                     " + String(config_data.getBool("ext_warning")) + '\n' +
+                "Gehäusesystem kalibriert:                " + String(config_data.getBool("calib_device")) + '\n' +
+                "Schiffssystem kalibriert:                " + String(config_data.getBool("calib_ship")) + '\n' +
+                "Schwellwert für Bug und Heck             " + String(th_x[0]) + "°, " + String(th_x[1]) + "°\n" +
+                "Schwellwert für Backbord und Steuerbord  " + String(th_y[0]) + "°, " + String(th_y[1]) + "°\n" +
+                "Filterhärte:                             " + String(config_data.getFloat("filter_factor")) + '\n' +
+                "Ausgabemodus:                            " + String(config_data.getInt("state_mode")) + '\n' +
+                "Gehäuserotationsmatrix R_1_0:            " + matrixToString(get_rot_mat("rot_mat_1_0")) + '\n' +
+                "Schiffsrotationsmatrix R_2_1:            " + matrixToString(get_rot_mat("rot_mat_2_1")) + '\n';
+                ProjectUtils.console().print(payload);
                 break;
 
             default:
-                DualSerial.println("Unbekannter Speicherfehler.");
+                ProjectUtils.console().println("Unbekannter Speicherfehler.");
         }
     }
 
     else if (!strcmp(sub_key, "--löschen")) {
 
-        DualSerial.println("Funktion nicht verfügbar.");
+        ProjectUtils.console().println("Funktion nicht verfügbar.");
     }
 
-    else DualSerial << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
+    else ProjectUtils.console() << "\nUngültiger Parameter. Mindestens einer der folgenden Parameter fehlt:\n" <<
                 "speicher [Option]       - Zugriff auf gespeicherte Einstellungen über '--alles', zurücksetzen ALLER Einstellungen mit '--löschen'\n\n";
 }
 
@@ -342,15 +346,20 @@ String ui_info() {
     boot_msg = "0x" + boot_msg;
 
     // Append additional system information to the info string.
-    info = "Wifi mode:          " + network_manager_get_mode() + "\n"
+    int64_t uptime_s = esp_timer_get_time() / 1000000;
+    char uptime[32];
+    snprintf(uptime, sizeof(uptime), "%lldd %02lld:%02lld:%02lld", uptime_s / 86400,
+             (uptime_s / 3600) % 24, (uptime_s / 60) % 60, uptime_s % 60);
+
+    info = "Wifi mode:          " + String(pu::WifiManager::modeName()) + "\n"
     + "Wifi connected to:  " + (WiFi.isConnected() ? WiFi.SSID() : "not connected") + "\n"
     + "IP-address:         " + (WiFi.isConnected() ? WiFi.localIP().toString() : "") + "\n"
-    + "Uptime:             " + ram_log_time_str(esp_timer_get_time()) + "\n"
+    + "Uptime:             " + uptime + "\n"
     + "Boot message:       " + boot_msg + "\n\n";
 
-    DualSerial.print(fw_version + info);
+    ProjectUtils.console().print(fw_version + info);
 
-    ram_log_print_log();
+    ProjectUtils.log().printTo(ProjectUtils.console());
 
     return fw_version;
 }
@@ -359,7 +368,7 @@ void ui_debug() {
     char* sub_key = strtok(nullptr, " \n");
 
     if (sub_key == nullptr) {
-        DualSerial << "\nUngültiger Befehl. Mindestens einer der folgenden Parameter fehlt:\n" <<
+        ProjectUtils.console() << "\nUngültiger Befehl. Mindestens einer der folgenden Parameter fehlt:\n" <<
         "debug --einzel              - starte einzelne Messung\n" <<
         "      --reinit              - Reinitialisiere den Sensor\n" <<
         "      --reboot              - Neustarten des Geräts\n" <<
@@ -367,7 +376,7 @@ void ui_debug() {
     }
 
     if (!strcmp(sub_key, "--einzel"))
-        DualSerial << "Einzelne Messung: " << device_manager_get_accel_raw() << "\n";
+        ProjectUtils.console() << "Einzelne Messung: " << device_manager_get_accel_raw() << "\n";
 
     else if (!strcmp(sub_key, "--reinit"))
         device_manager_init_imu();
@@ -387,7 +396,7 @@ void ui_debug() {
     }
 
     else {
-        DualSerial << "\nUngültiger Befehl. Mindestens einer der folgenden Parameter fehlt:\n" <<
+        ProjectUtils.console() << "\nUngültiger Befehl. Mindestens einer der folgenden Parameter fehlt:\n" <<
                "debug --einzel              - starte einzelne Messung\n" <<
                "      --reinit              - Reinitialisiere den Sensor\n" <<
                "      --reboot              - Neustarten des Geräts\n" <<
@@ -399,13 +408,14 @@ void ui_debug() {
 
 void ui_serial_comm_handler() {
     // listen for user input
-    if (DualSerial.available())
+    if (ProjectUtils.console().available())
         delay(50); // wait a bit for transfer of all serial data
-    uint8_t rx_available_bytes = DualSerial.available();
+    uint8_t rx_available_bytes = ProjectUtils.console().available();
     if (rx_available_bytes > 0) {
         // import entire string until "\n"
-        char rx_user_input[rx_available_bytes];
-        DualSerial.readBytes(rx_user_input, rx_available_bytes);
+        char rx_user_input[rx_available_bytes + 1];
+        size_t rx_len = ProjectUtils.console().readBytes(rx_user_input, rx_available_bytes);
+        rx_user_input[rx_len] = '\0';
 
         // extract first word as command key
         char* rx_command_key = strtok(rx_user_input, " \n");
@@ -433,7 +443,7 @@ void ui_serial_comm_handler() {
             ui_debug();
 
         else if (!strcmp(rx_command_key, "hilfe")) {
-            DualSerial << "\nListe der verfügbaren Befehle:\n" <<
+            ProjectUtils.console() << "\nListe der verfügbaren Befehle:\n" <<
                     "konfiguriere -r [Koordinatensystem] --auto         - Kalibrieren des Koordinatensystems. '1' für Gehäusekalibrierung und '2' für Schiffskalibrierung\n" <<
                     "                                    [matrix]       - Manuelles eingeben der Rotationsmatrizen im Format [[x,x,x],[x,x,x],[x,x,x]]\n" <<
                     "             -s ['b' 'h' 'bb' oder 'stb'] [Wert]   - Setzen des eingegebenen Werts als Neigungswinkel-Schwellwert für Bug,\n" <<
@@ -451,13 +461,13 @@ void ui_serial_comm_handler() {
 
         else {
             // unknown command
-            DualSerial.println("\nUnbekannter Befehl. Nutzen Sie 'hilfe' um eine Liste aller verfügbaren Befehle und deren Syntax zu erhalten.");
+            ProjectUtils.console().println("\nUnbekannter Befehl. Nutzen Sie 'hilfe' um eine Liste aller verfügbaren Befehle und deren Syntax zu erhalten.");
         }
 
         // flush serial buffer
-        DualSerial.readString();
+        ProjectUtils.console().readString();
 
-        DualSerial << '\n';
+        ProjectUtils.console() << '\n';
         if (enable_serial_stream)
             delay(1000); // for readability when data stream is active
     }
