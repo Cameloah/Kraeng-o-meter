@@ -467,14 +467,6 @@ void ui_web_init() {
     home.indicator("Alarm Bug / Heck", []() { return flag_threshold_violation_angle_x; }).color(pu::Color::Red);
     home.indicator("Alarm Backbord / Steuerbord", []() { return flag_threshold_violation_angle_y; })
             .color(pu::Color::Red);
-    home.value("Kalibrierung", []() -> String {
-        switch (get_calibration_state()) {
-            case 0: return "Gehäuse und Schiff";
-            case 1: return "nur Gehäuse";
-            default: return "nicht kalibriert";
-        }
-    });
-
     home.section("Schwellwerte");
     home.number("Bug", []() { return get_threshold_bound_("th_angle_x", 0); },
                 [](double v) { set_threshold_bound_("th_angle_x", 0, v); }).unit("°").min(-45).max(45).step(0.1);
@@ -489,6 +481,18 @@ void ui_web_init() {
     home.select(config_data, "state_mode", "Koordinatensystem", {"Sensor", "Gehäuse", "Schiff"});
     home.number(config_data, "filter_factor", "Filterhärte").min(0.05).max(FREQ_LOOP_CYCLE_HZ).step(0.05);
     home.toggle(config_data, "ext_warning", "Externes Warnsignal");
+
+    home.section("Kalibrierung");
+    home.indicator("Gehäuse kalibriert", []() { return config_data.getBool("calib_device"); })
+            .color(pu::Color::Green);
+    home.indicator("Schiff kalibriert", []() { return config_data.getBool("calib_ship"); })
+            .color(pu::Color::Green);
+    home.value("Nächster Schritt", []() { return calibration_instruction(); });
+    home.button("Gehäuse kalibrieren", []() { calibration_start(false); });
+    home.button("Schiff kalibrieren", []() { calibration_start(true); });
+    home.button("Messen", []() { calibration_measure(); });
+    home.button("Speichern", []() { calibration_save(); }).color(pu::Color::Green);
+    home.button("Verwerfen / Abbrechen", []() { calibration_cancel(); }).color(pu::Color::Red);
 }
 
 void ui_serial_comm_handler() {
